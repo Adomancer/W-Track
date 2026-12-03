@@ -15,18 +15,22 @@ import wtrack.integration.providers.common.ProviderNumberLocale
 import wtrack.integration.providers.common.SensitiveContentGuard
 
 /**
- * Production parser for DANA (`id.dana`), grounded in verified `iQOO Z10R` Android 16 M3a
- * captures (`docs/PROVIDERS.md`).
+ * Production parser for DANA (`id.dana`), grounded in verified `iQOO Z10R` Android 16 M3a &
+ * daily-driver captures (`docs/PROVIDERS.md`).
  *
- * Handled patterns (v1):
- * - Incoming transfer: `Rp2.000 telah diterima dari <SENDER> 💰`
- * - High-volume quest/mission/reward notifications on the same FCM channel -> [NotTransactionReason.PROMOTION]
+ * Handled patterns (v2):
+ * - Incoming transfer: `Rp2.000 telah diterima dari <SENDER> 💰` -> `INFLOW` / `TRANSFER`
+ * - Outgoing merchant payment: `Pembayaran Rp27.000 ke <MERCHANT> berhasil.` -> `OUTFLOW` / `PURCHASE`
+ * - QRIS coin-claim pushes without Rp amount (`Transaksi QRIS-mu berhasil!`) -> pre-filled
+ *   `NeedsReview` (`OUTFLOW` / `PURCHASE`) so the user can enter the missing amount manually.
+ * - High-volume quest/mission/reward/promo pushes (including promos mentioning Rp prizes or DANA Cicil)
+ *   on the same FCM channel -> [NotTransactionReason.PROMOTION]
  * - Android 16 auto-group summaries (`isGroupSummary = true`) -> [NotTransactionReason.OTHER]
- * - Unseen transaction templates (e.g., outgoing QRIS/transfers) route safely to [ReviewReason.UNKNOWN_FORMAT].
+ * - Unseen transaction templates route safely to [ReviewReason.UNKNOWN_FORMAT].
  */
 class DanaTransactionParser : TransactionParser {
     override val sourceId: String = SOURCE_ID
-    override val version: Int = 1
+    override val version: Int = 2
 
     override fun supports(event: NotificationEvent): Boolean = event.packageName == SOURCE_ID
 
@@ -54,11 +58,57 @@ class DanaTransactionParser : TransactionParser {
                     ),
                 )
             }
-            return parseIncomingTransfer(rawAmount = rawAmount, counterparty = counterparty)
+            return parseAmountMatch(
+                rawAmount = rawAmount,
+                counterparty = counterparty,
+                direction = Direction.INFLOW,
+                type = TransactionType.TRANSFER,
+                description = "Diterima dari $counterparty",
+            )
+        }
+
+        outgoingPaymentRegex.find(cleanBody)?.let { match ->
+            val rawAmount = match.groupValues[1]
+            val merchant = trimTrailingNoise(match.groupValues[2])
+            if (merchant.isEmpty()) {
+                return ParseResult.NeedsReview(
+                    ReviewReason.UNKNOWN_FORMAT,
+                    PartialTransaction(
+                        currency = "IDR",
+                        direction = Direction.OUTFLOW,
+                        type = TransactionType.PURCHASE,
+                        description = cleanBody,
+                    ),
+                )
+            }
+            return parseAmountMatch(
+                rawAmount = rawAmount,
+                counterparty = merchant,
+                direction = Direction.OUTFLOW,
+                type = TransactionType.PURCHASE,
+                description = "Pembayaran ke $merchant",
+            )
         }
 
         val amountToken = anyCurrencyAmountRegex.find(cleanBody)?.groupValues?.get(1)
-        if (amountToken == null && danaLoyaltyNoisePatterns.any { it.containsMatchIn(cleanBody) }) {
+        if (amountToken == null && qrisSuccessWithoutAmountRegex.containsMatchIn(cleanBody)) {
+            return ParseResult.NeedsReview(
+                reason = ReviewReason.UNKNOWN_FORMAT,
+                partial = PartialTransaction(
+                    amountMinor = null,
+                    currency = "IDR",
+                    direction = Direction.OUTFLOW,
+                    type = TransactionType.PURCHASE,
+                    description = "Pembayaran QRIS DANA",
+                ),
+            )
+        }
+
+        val combinedTitleAndBody = listOfNotNull(
+            event.title?.replace(multiSpaceRegex, " ")?.trim()?.takeIf { it.isNotBlank() },
+            cleanBody.takeIf { it.isNotBlank() },
+        ).joinToString(" ").trim()
+        if (danaLoyaltyNoisePatterns.any { it.containsMatchIn(combinedTitleAndBody) }) {
             return ParseResult.NotTransaction(NotTransactionReason.PROMOTION)
         }
 
@@ -77,9 +127,12 @@ class DanaTransactionParser : TransactionParser {
         return ParseResult.NeedsReview(ReviewReason.UNKNOWN_FORMAT, partial)
     }
 
-    private fun parseIncomingTransfer(
+    private fun parseAmountMatch(
         rawAmount: String,
         counterparty: String,
+        direction: Direction,
+        type: TransactionType,
+        description: String,
     ): ParseResult = when (
         val amount = LocaleNumberParser.parse(rawAmount, "IDR", ProviderNumberLocale.INDONESIAN)
     ) {
@@ -87,11 +140,11 @@ class DanaTransactionParser : TransactionParser {
             ParsedTransaction(
                 amountMinor = amount.amountMinor,
                 currency = "IDR",
-                direction = Direction.INFLOW,
-                type = TransactionType.TRANSFER,
+                direction = direction,
+                type = type,
                 occurredAtEpochMillis = null,
                 merchantRaw = counterparty,
-                description = "Diterima dari $counterparty",
+                description = description,
                 accountHint = null,
                 providerReference = null,
                 reportedBalanceMinor = null,
@@ -102,10 +155,10 @@ class DanaTransactionParser : TransactionParser {
             reason = ReviewReason.AMBIGUOUS_FIELD,
             partial = PartialTransaction(
                 currency = "IDR",
-                direction = Direction.INFLOW,
-                type = TransactionType.TRANSFER,
+                direction = direction,
+                type = type,
                 merchantRaw = counterparty,
-                description = "Diterima dari $counterparty",
+                description = description,
             ),
         )
 
@@ -113,10 +166,10 @@ class DanaTransactionParser : TransactionParser {
             reason = ReviewReason.INVALID_VALUE,
             partial = PartialTransaction(
                 currency = "IDR",
-                direction = Direction.INFLOW,
-                type = TransactionType.TRANSFER,
+                direction = direction,
+                type = type,
                 merchantRaw = counterparty,
-                description = "Diterima dari $counterparty",
+                description = description,
             ),
         )
     }
@@ -151,6 +204,14 @@ class DanaTransactionParser : TransactionParser {
             """^((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+telah\s+diterima\s+dari\s+(.+)$""",
             RegexOption.IGNORE_CASE,
         )
+        private val outgoingPaymentRegex = Regex(
+            """^Pembayaran\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+ke\s+(.+?)\s+berhasil\.?$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val qrisSuccessWithoutAmountRegex = Regex(
+            """transaksi\s+qris(?:-mu)?\s+berhasil""",
+            RegexOption.IGNORE_CASE,
+        )
         private val anyCurrencyAmountRegex = Regex(
             """((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)""",
             RegexOption.IGNORE_CASE,
@@ -164,6 +225,10 @@ class DanaTransactionParser : TransactionParser {
             Regex("""\bpoin\s+dana\b""", RegexOption.IGNORE_CASE),
             Regex("""\bdana\s+points?\b""", RegexOption.IGNORE_CASE),
             Regex("""\ba\+?\s*rewards?\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bmenangin\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bcheck[\s-]*in\s*(?:&|dan)\s*klaim\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bdana\s+cicil\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bklaim\s+\d+\s+coin\b""", RegexOption.IGNORE_CASE),
         )
     }
 }

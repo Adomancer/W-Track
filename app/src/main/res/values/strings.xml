@@ -323,6 +323,11 @@
     <string name="review_remember_hint">Remember hint \"%1$s\" for this account</string>
     <string name="review_remember_format">Remember notification format</string>
     <string name="review_pattern_template">Pattern template</string>
+    <string name="review_retry_all">Retry all</string>
+    <plurals name="review_pending_count">
+        <item quantity="one">%1$d notification waiting</item>
+        <item quantity="other">%1$d notifications waiting</item>
+    </plurals>
 
     <!-- Settings & Subscreens -->
     <string name="settings_title">Settings</string>
@@ -347,6 +352,11 @@
         <item quantity="other">%1$d rules</item>
     </plurals>
     <string name="settings_appearance">Appearance</string>
+    <string name="settings_language">Language</string>
+    <string name="settings_language_desc">Choose the display language for W-Track.</string>
+    <string name="language_system">Follow system</string>
+    <string name="language_indonesian">Bahasa Indonesia</string>
+    <string name="language_english">English</string>
     <string name="settings_currency_security">Currency &amp; security</string>
     <string name="settings_lock_on_suffix"> · Lock on</string>
     <string name="settings_about">About</string>

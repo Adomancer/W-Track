@@ -16,22 +16,25 @@ import wtrack.integration.providers.common.SensitiveContentGuard
 
 /**
  * Production parser for Bank Jago (`com.jago.digitalBanking`), grounded in verified `iQOO Z10R`
- * Android 16 M3a captures (`docs/PROVIDERS.md`).
+ * Android 16 M3a & daily-driver captures (`docs/PROVIDERS.md`).
  *
- * Handled patterns (v2):
- * - Incoming transfer: `<SENDER> has sent Rp50.000 to you.` -> `INFLOW`
- * - Outgoing transfer: `You've transferred Rp50.000 to <RECIPIENT>.` -> `OUTFLOW`
- * - Pocket-to-Pocket movements (`passive`: `Rp250.000 has been moved from ... to ...`,
- *   `active`: `You've moved Rp1.000 from ... to ...`, and `out-of-pocket`: `You've moved Rp250.000
- *   out of your <Pocket>`): monitors `Main Pocket` (`Kantong Utama`) exclusively (`OUTFLOW` when
- *   leaving `Main Pocket`, `INFLOW` when entering or returning to `Main Pocket`), while movements
- *   between two non-Main pockets are ignored cleanly as [NotTransactionReason.OTHER].
+ * Handled patterns (v3):
+ * - Incoming transfer: `<SENDER> has sent Rp50.000 to you.` / `You've received Rp21.000 from <SENDER>.` -> `INFLOW` / `TRANSFER`
+ * - Outgoing transfer: `You've transferred Rp50.000 to <RECIPIENT>.` -> `OUTFLOW` / `TRANSFER`
+ * - Outgoing payment: `You have paid Rp 5.000 to <MERCHANT>.` -> `OUTFLOW` / `PURCHASE`
+ * - Top-up: `You've topped up Rp20.000 to <TARGET>.` -> `OUTFLOW` / `TRANSFER`
+ * - Pocket payment: `You've paid Rp33.000 with <POCKET> Transaction.` -> `OUTFLOW` / `PURCHASE` if
+ *   `Main Pocket`, or [NotTransactionReason.OTHER] for sub-pockets (e.g., GoPay Tabungan) to keep
+ *   Bank Jago strictly tracking `Main Pocket` and prevent double-counting.
+ * - Pocket-to-Pocket movements (`passive`, `active`, `out-of-pocket`): monitors `Main Pocket`
+ *   (`Kantong Utama`) exclusively, ignoring sub-pocket <-> sub-pocket movements as [NotTransactionReason.OTHER].
+ * - Feature promos without amounts (e.g., Auto-Budgeting) -> [NotTransactionReason.PROMOTION].
  * - Android 16 auto-group summaries (`isGroupSummary = true`) -> [NotTransactionReason.OTHER].
  * - Unseen Jago templates route safely to [ReviewReason.UNKNOWN_FORMAT] without guessing direction.
  */
 class JagoTransactionParser : TransactionParser {
     override val sourceId: String = SOURCE_ID
-    override val version: Int = 2
+    override val version: Int = 3
 
     override fun supports(event: NotificationEvent): Boolean = event.packageName == SOURCE_ID
 
@@ -59,6 +62,16 @@ class JagoTransactionParser : TransactionParser {
             )
         }
 
+        receivedFromRegex.find(cleanBody)?.let { match ->
+            val sender = match.groupValues[2].trim()
+            return parseTransferMatch(
+                rawAmount = match.groupValues[1],
+                counterparty = sender,
+                direction = Direction.INFLOW,
+                description = "Received from $sender",
+            )
+        }
+
         outgoingTransferRegex.find(cleanBody)?.let { match ->
             val counterparty = match.groupValues[2].trim()
             return parseTransferMatch(
@@ -67,6 +80,47 @@ class JagoTransactionParser : TransactionParser {
                 direction = Direction.OUTFLOW,
                 description = "Transfer to $counterparty",
             )
+        }
+
+        outgoingPaymentRegex.find(cleanBody)?.let { match ->
+            val merchant = match.groupValues[2].trim()
+            return parseTransferMatch(
+                rawAmount = match.groupValues[1],
+                counterparty = merchant,
+                direction = Direction.OUTFLOW,
+                type = TransactionType.PURCHASE,
+                description = "Paid to $merchant",
+            )
+        }
+
+        topUpRegex.find(cleanBody)?.let { match ->
+            val target = match.groupValues[2].trim()
+            return parseTransferMatch(
+                rawAmount = match.groupValues[1],
+                counterparty = target,
+                direction = Direction.OUTFLOW,
+                type = TransactionType.TRANSFER,
+                description = "Top up to $target",
+            )
+        }
+
+        paidWithPocketRegex.find(cleanBody)?.let { match ->
+            val rawPocket = match.groupValues[2]
+                .replace(trailingTransactionSuffixRegex, "")
+                .trim()
+            val pocket = normalizePocketName(rawPocket)
+            return if (isMainPocket(pocket)) {
+                parseTransferMatch(
+                    rawAmount = match.groupValues[1],
+                    counterparty = MAIN_POCKET_HINT,
+                    direction = Direction.OUTFLOW,
+                    type = TransactionType.PURCHASE,
+                    description = "Paid with $MAIN_POCKET_HINT",
+                    accountHint = MAIN_POCKET_HINT,
+                )
+            } else {
+                ParseResult.NotTransaction(NotTransactionReason.OTHER)
+            }
         }
 
         passivePocketMoveRegex.find(cleanBody)?.let { match ->
@@ -102,6 +156,15 @@ class JagoTransactionParser : TransactionParser {
         }
 
         val amountToken = anyCurrencyAmountRegex.find(cleanBody)?.groupValues?.get(1)
+        if (amountToken == null) {
+            val combinedTitleAndBody = listOfNotNull(
+                event.title?.replace(multiSpaceRegex, " ")?.trim()?.takeIf { it.isNotBlank() },
+                cleanBody.takeIf { it.isNotBlank() },
+            ).joinToString(" ").trim()
+            if (jagoPromoNoisePatterns.any { it.containsMatchIn(combinedTitleAndBody) }) {
+                return ParseResult.NotTransaction(NotTransactionReason.PROMOTION)
+            }
+        }
         val parsedFallbackAmount = amountToken?.let {
             LocaleNumberParser.parse(it, "IDR", ProviderNumberLocale.INDONESIAN)
         }
@@ -171,6 +234,7 @@ class JagoTransactionParser : TransactionParser {
         counterparty: String,
         direction: Direction,
         description: String,
+        type: TransactionType = TransactionType.TRANSFER,
         accountHint: String? = null,
     ): ParseResult = when (
         val amount = LocaleNumberParser.parse(rawAmount, "IDR", ProviderNumberLocale.INDONESIAN)
@@ -180,7 +244,7 @@ class JagoTransactionParser : TransactionParser {
                 amountMinor = amount.amountMinor,
                 currency = "IDR",
                 direction = direction,
-                type = TransactionType.TRANSFER,
+                type = type,
                 occurredAtEpochMillis = null,
                 merchantRaw = counterparty,
                 description = description,
@@ -195,7 +259,7 @@ class JagoTransactionParser : TransactionParser {
             partial = PartialTransaction(
                 currency = "IDR",
                 direction = direction,
-                type = TransactionType.TRANSFER,
+                type = type,
                 merchantRaw = counterparty,
                 description = description,
                 accountHint = accountHint,
@@ -207,7 +271,7 @@ class JagoTransactionParser : TransactionParser {
             partial = PartialTransaction(
                 currency = "IDR",
                 direction = direction,
-                type = TransactionType.TRANSFER,
+                type = type,
                 merchantRaw = counterparty,
                 description = description,
                 accountHint = accountHint,
@@ -228,12 +292,29 @@ class JagoTransactionParser : TransactionParser {
             RegexOption.IGNORE_CASE,
         )
         private val multiSpaceRegex = Regex("""\s+""")
+        private val trailingTransactionSuffixRegex = Regex("""\s+Transaction$""", RegexOption.IGNORE_CASE)
         private val incomingTransferRegex = Regex(
             """^(.+?)\s+has\s+sent\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+to\s+you\.?$""",
             RegexOption.IGNORE_CASE,
         )
+        private val receivedFromRegex = Regex(
+            """^You(?:'ve|’ve|\s+have)\s+received\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+from\s+(.+?)\.?$""",
+            RegexOption.IGNORE_CASE,
+        )
         private val outgoingTransferRegex = Regex(
             """^You(?:'ve|’ve|\s+have)\s+transferred\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+to\s+(.+?)\.?$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val outgoingPaymentRegex = Regex(
+            """^You(?:'ve|’ve|\s+have)\s+paid\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+to\s+(.+?)\.?$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val topUpRegex = Regex(
+            """^You(?:'ve|’ve|\s+have)\s+topped\s+up\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+to\s+(.+?)\.?$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val paidWithPocketRegex = Regex(
+            """^You(?:'ve|’ve|\s+have)\s+paid\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+with\s+(?:your\s+)?(.+?)(?:\s+Transaction)?\.?$""",
             RegexOption.IGNORE_CASE,
         )
         private val passivePocketMoveRegex = Regex(
@@ -251,6 +332,11 @@ class JagoTransactionParser : TransactionParser {
         private val anyCurrencyAmountRegex = Regex(
             """((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)""",
             RegexOption.IGNORE_CASE,
+        )
+        private val jagoPromoNoisePatterns = listOf(
+            Regex("""auto[\s-]*budgeting""", RegexOption.IGNORE_CASE),
+            Regex("""\bcoba\s+fitur\b""", RegexOption.IGNORE_CASE),
+            Regex("""\batur\s+budget\b""", RegexOption.IGNORE_CASE),
         )
     }
 }

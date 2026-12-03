@@ -112,6 +112,11 @@ class WtrackBackupAndDiagnosticsPort(
         return holder.requireDatabase().notificationEventDao().countRetainedSamples()
     }
 
+    override suspend fun countExportableSamples(): Int {
+        if (holder.healthState.value !is DatabaseHealthState.Ready) return 0
+        return holder.requireDatabase().notificationEventDao().countExportableSamples()
+    }
+
     override suspend fun exportAnonymizedM3aSamples(
         outputStream: OutputStream,
         redactTerms: List<String>,
@@ -119,7 +124,7 @@ class WtrackBackupAndDiagnosticsPort(
         if (holder.healthState.value !is DatabaseHealthState.Ready) {
             return SampleExportResult(exportedCount = 0, skippedSecurityCount = 0)
         }
-        val samples = holder.requireDatabase().notificationEventDao().getRetainedSamplesOnce()
+        val samples = holder.requireDatabase().notificationEventDao().getExportableSamplesOnce()
         return m3aSampleExporter.export(samples, outputStream, redactTerms)
     }
 

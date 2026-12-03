@@ -56,6 +56,7 @@ data class SettingsUiState(
     val providerCatalog: List<ProviderCatalogEntry> = emptyList(),
     val gateG1Report: GateG1Report? = null,
     val retainedSampleCount: Int = 0,
+    val exportableSampleCount: Int = 0,
     val customParserRuleCount: Int = 0,
     val reparseProposals: List<ReparseProposal> = emptyList(),
     val isBusy: Boolean = false,
@@ -79,7 +80,7 @@ class SettingsViewModel @Inject constructor(
     private val logsFlow = MutableStateFlow(backupPort.readDiagnosticLogLines(200))
     private val gateReportFlow = MutableStateFlow<GateG1Report?>(null)
     private val reparseProposalsFlow = MutableStateFlow<List<ReparseProposal>>(emptyList())
-    private val sampleCountFlow = MutableStateFlow(0)
+    private val sampleCountsFlow = MutableStateFlow(0 to 0)
     private val isBusyFlow = MutableStateFlow(false)
     private val actionMessage = MutableStateFlow<UiText?>(null)
     private val postRestorePrompt = MutableStateFlow(false)
@@ -110,9 +111,17 @@ class SettingsViewModel @Inject constructor(
         postRestorePrompt,
         logsFlow,
         reportAndProposalsFlow,
-        sampleCountFlow,
-    ) { pendingReviewCount, restorePrompt, logs, (report, proposals), retainedSampleCount ->
-        AuxSnapshot(pendingReviewCount, restorePrompt, logs, report, proposals, retainedSampleCount)
+        sampleCountsFlow,
+    ) { pendingReviewCount, restorePrompt, logs, (report, proposals), (retainedSampleCount, exportableSampleCount) ->
+        AuxSnapshot(
+            pendingReviewCount = pendingReviewCount,
+            restorePrompt = restorePrompt,
+            logs = logs,
+            report = report,
+            reparseProposals = proposals,
+            retainedSampleCount = retainedSampleCount,
+            exportableSampleCount = exportableSampleCount,
+        )
     }
 
     val uiState: StateFlow<SettingsUiState> = combine(
@@ -134,6 +143,7 @@ class SettingsViewModel @Inject constructor(
             providerCatalog = backupPort.providerCatalogEntries(),
             gateG1Report = aux.report,
             retainedSampleCount = aux.retainedSampleCount,
+            exportableSampleCount = aux.exportableSampleCount,
             customParserRuleCount = customParserRules.size,
             reparseProposals = aux.reparseProposals,
             isBusy = busy,
@@ -260,14 +270,20 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             captureStatusRepository.refreshStatus()
             logsFlow.value = backupPort.readDiagnosticLogLines(200)
-            sampleCountFlow.value = runCatching { backupPort.countRetainedM3aSamples() }.getOrDefault(0)
+            sampleCountsFlow.value = fetchSampleCounts()
         }
     }
 
     private fun refreshSampleCount() {
         viewModelScope.launch {
-            sampleCountFlow.value = runCatching { backupPort.countRetainedM3aSamples() }.getOrDefault(0)
+            sampleCountsFlow.value = fetchSampleCounts()
         }
+    }
+
+    private suspend fun fetchSampleCounts(): Pair<Int, Int> {
+        val retained = runCatching { backupPort.countRetainedM3aSamples() }.getOrDefault(0)
+        val exportable = runCatching { backupPort.countExportableSamples() }.getOrDefault(retained)
+        return retained to exportable
     }
 
     fun exportAnonymizedM3aSamples(redactTermsCsv: String, streamOpener: () -> OutputStream?) {
@@ -283,7 +299,7 @@ class SettingsViewModel @Inject constructor(
                     stream.use { output -> backupPort.exportAnonymizedM3aSamples(output, redactTerms) }
                 }
             }.onSuccess { result ->
-                sampleCountFlow.value = runCatching { backupPort.countRetainedM3aSamples() }.getOrDefault(0)
+                sampleCountsFlow.value = fetchSampleCounts()
                 actionMessage.value = if (result.skippedSecurityCount > 0) {
                     UiText.Resource(
                         R.string.msg_sample_exported_with_skipped,
@@ -312,7 +328,8 @@ class SettingsViewModel @Inject constructor(
                     backupPort.purgeRetainedM3aSamplesNow()
                 }
             }.onSuccess { purged ->
-                sampleCountFlow.value = 0
+                val exportable = runCatching { backupPort.countExportableSamples() }.getOrDefault(0)
+                sampleCountsFlow.value = 0 to exportable
                 actionMessage.value = UiText.Resource(R.string.msg_sample_purged, purged)
             }.onFailure { err ->
                 actionMessage.value = UiText.fromError(err, R.string.msg_sample_purge_failed)
@@ -329,7 +346,7 @@ class SettingsViewModel @Inject constructor(
                     backupPort.reparseRetainedM3aSamples()
                 }
             }.onSuccess { reparsed ->
-                sampleCountFlow.value = runCatching { backupPort.countRetainedM3aSamples() }.getOrDefault(0)
+                sampleCountsFlow.value = fetchSampleCounts()
                 logsFlow.value = backupPort.readDiagnosticLogLines(200)
                 actionMessage.value = if (reparsed > 0) {
                     UiText.Resource(R.string.msg_sample_reparsed, reparsed)
@@ -493,7 +510,7 @@ class SettingsViewModel @Inject constructor(
                 }
             }.onSuccess {
                 logsFlow.value = emptyList()
-                sampleCountFlow.value = 0
+                sampleCountsFlow.value = 0 to 0
                 actionMessage.value = UiText.Resource(R.string.msg_all_local_data_wiped)
             }.onFailure { err ->
                 actionMessage.value = UiText.fromError(err, R.string.msg_wipe_failed)
@@ -527,5 +544,6 @@ class SettingsViewModel @Inject constructor(
         val report: GateG1Report?,
         val reparseProposals: List<ReparseProposal>,
         val retainedSampleCount: Int,
+        val exportableSampleCount: Int,
     )
 }

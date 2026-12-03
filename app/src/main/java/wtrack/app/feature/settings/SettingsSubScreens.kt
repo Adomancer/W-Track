@@ -702,7 +702,7 @@ fun DiagnosticsScreen(
                 HorizontalDivider(color = ext.divider)
 
                 Text(
-                    stringResource(R.string.diagnostics_m3a_title, state.retainedSampleCount),
+                    stringResource(R.string.diagnostics_m3a_title, state.exportableSampleCount),
                     style = MaterialTheme.typography.titleMedium,
                 )
                 OutlinedTextField(
@@ -716,7 +716,7 @@ fun DiagnosticsScreen(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = { exportSamplesLauncher.launch("wtrack-m3a-samples-anonymized.json") },
-                        enabled = !state.isBusy && state.retainedSampleCount > 0,
+                        enabled = !state.isBusy && state.exportableSampleCount > 0,
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.weight(1f),
                     ) { Text(stringResource(R.string.diagnostics_export_json)) }

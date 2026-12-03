@@ -319,6 +319,10 @@
     <string name="review_remember_hint">Ingat petunjuk \"%1$s\" untuk akun ini</string>
     <string name="review_remember_format">Ingat format notifikasi ini</string>
     <string name="review_pattern_template">Templat pola</string>
+    <string name="review_retry_all">Coba lagi semua</string>
+    <plurals name="review_pending_count">
+        <item quantity="other">%1$d notifikasi menunggu</item>
+    </plurals>
 
     <!-- Pengaturan & Sub-layar -->
     <string name="settings_title">Pengaturan</string>
@@ -341,6 +345,11 @@
         <item quantity="other">%1$d aturan</item>
     </plurals>
     <string name="settings_appearance">Tampilan</string>
+    <string name="settings_language">Bahasa</string>
+    <string name="settings_language_desc">Pilih bahasa tampilan untuk W-Track.</string>
+    <string name="language_system">Ikuti sistem</string>
+    <string name="language_indonesian">Bahasa Indonesia</string>
+    <string name="language_english">English</string>
     <string name="settings_currency_security">Mata uang &amp; keamanan</string>
     <string name="settings_lock_on_suffix"> · Kunci aktif</string>
     <string name="settings_about">Tentang</string>

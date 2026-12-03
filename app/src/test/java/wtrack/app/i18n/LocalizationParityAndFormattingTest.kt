@@ -17,6 +17,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.w3c.dom.Element
 import wtrack.app.R
+import wtrack.app.core.i18n.AppLanguage
 import wtrack.app.core.i18n.AppLocaleHelper
 import wtrack.app.feature.common.UiDateHelper
 import wtrack.app.feature.common.UiText
@@ -76,6 +77,7 @@ class LocalizationParityAndFormattingTest {
     @Test
     fun uiTextAndAppLocaleHelperResolveResourcesInEnglishAndIndonesian() {
         val appContext = ApplicationProvider.getApplicationContext<Context>()
+        assertThat(AppLocaleHelper.selectedLanguage(appContext)).isEqualTo(AppLanguage.SYSTEM)
         val enContext = contextForLocale(appContext, Locale.ENGLISH)
         val idContext = contextForLocale(appContext, Locale.forLanguageTag("id-ID"))
 
@@ -162,6 +164,7 @@ class LocalizationParityAndFormattingTest {
     @Test
     fun uiDateHelperRespectsActiveLocaleAndPreservesEditableDateTimeRoundTrip() {
         val appContext = ApplicationProvider.getApplicationContext<Context>()
+        assertThat(AppLocaleHelper.selectedLanguage(appContext)).isEqualTo(AppLanguage.SYSTEM)
         val enContext = contextForLocale(appContext, Locale.ENGLISH)
         val idContext = contextForLocale(appContext, Locale.forLanguageTag("id-ID"))
 

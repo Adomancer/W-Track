@@ -118,4 +118,54 @@ class ReviewViewModelTest {
             cancelAndIgnoreRemainingEvents()
         }
     }
+
+    @Test
+    fun retryAllRetriesEveryPendingItemAndEmitsCompletionMessage() = runTest {
+        val item1 = NeedsReviewItem(
+            id = 11L,
+            sourceId = "id.dana",
+            packageName = "id.dana",
+            postedAt = 1_795_000_000_000L,
+            reviewReason = ReviewReason.UNKNOWN_FORMAT,
+            payloadText = "Pembayaran Rp27.000 ke INDOMARET berhasil.",
+            draftAmountMinor = 2_700_000L,
+            draftCurrency = "IDR",
+            draftDirection = null,
+            draftType = null,
+            draftOccurredAt = null,
+            draftMerchantRaw = null,
+            draftDescription = null,
+            draftAccountHint = null,
+            draftAccountId = 1L,
+            draftProviderReference = null,
+            draftReportedBalanceMinor = null,
+            payloadTitle = "DANA",
+            payloadBody = "Pembayaran Rp27.000 ke INDOMARET berhasil.",
+        )
+        val item2 = item1.copy(id = 12L)
+        val reviewRepo = FakeNeedsReviewRepository(listOf(item1, item2))
+        val accRepo = FakeAccountRepository(
+            listOf(Account(1L, "DANA", "DANA", AccountType.EWALLET, "IDR", null, null, null, true)),
+        )
+        val vm = ReviewViewModel(
+            needsReviewRepository = reviewRepo,
+            accountRepository = accRepo,
+            categoryRepository = FakeCategoryRepository(),
+            settingsRepository = FakeSettingsRepository(),
+            customParserRuleRepository = FakeCustomParserRuleRepository(),
+            resolveNeedsReviewUseCase = ResolveNeedsReviewUseCase(reviewRepo, accRepo),
+            clock = FakeClock(),
+        )
+
+        vm.uiState.test {
+            val initial = awaitItem()
+            assertThat(initial.items).hasSize(2)
+
+            vm.retryAll()
+            val updated = awaitItem()
+            assertThat(reviewRepo.retriedIds).containsExactly(11L, 12L).inOrder()
+            assertThat(updated.actionMessage).isEqualTo(UiText.Resource(R.string.msg_review_retry_done))
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
 }

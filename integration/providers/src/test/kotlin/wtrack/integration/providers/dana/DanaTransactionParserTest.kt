@@ -101,6 +101,71 @@ class DanaTransactionParserTest {
     }
 
     @Test
+    fun parsesOutgoingMerchantPaymentToPurchase() = runTest {
+        val result = parser.parse(
+            danaEvent(text = "Pembayaran Rp27.000 ke INDOMARET berhasil."),
+        )
+        assertThat(result).isEqualTo(
+            ParseResult.Success(
+                ParsedTransaction(
+                    amountMinor = 2_700_000L,
+                    currency = "IDR",
+                    direction = Direction.OUTFLOW,
+                    type = TransactionType.PURCHASE,
+                    occurredAtEpochMillis = null,
+                    merchantRaw = "INDOMARET",
+                    description = "Pembayaran ke INDOMARET",
+                    accountHint = null,
+                    providerReference = null,
+                    reportedBalanceMinor = null,
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun routesQrisCoinClaimWithoutAmountToPrefilledNeedsReview() = runTest {
+        val result = parser.parse(
+            danaEvent(
+                title = "🚨 Klaim 20 Coin gratis kamu SEKARANG!",
+                text = "Transaksi QRIS-mu berhasil! Token kontribusimu sudah siap, klik di sini untuk klaim sebelum hangus! 🌊💙",
+            ),
+        )
+        assertThat(result).isEqualTo(
+            ParseResult.NeedsReview(
+                reason = ReviewReason.UNKNOWN_FORMAT,
+                partial = PartialTransaction(
+                    amountMinor = null,
+                    currency = "IDR",
+                    direction = Direction.OUTFLOW,
+                    type = TransactionType.PURCHASE,
+                    description = "Pembayaran QRIS DANA",
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun blocksDanaPromosWithAmountsAndDanaCicilAsPromotion() = runTest {
+        assertThat(
+            parser.parse(danaEvent(text = "KONG🀄 Main Mahjong & menangin Saldo DANA Rp100Rb tiap hari yuk!")),
+        ).isEqualTo(ParseResult.NotTransaction(NotTransactionReason.PROMOTION))
+
+        assertThat(
+            parser.parse(danaEvent(text = "Wih, kamu dapet Saldo DANA Rp400. Yuk, check in & klaim di A+ Rewards💰")),
+        ).isEqualTo(ParseResult.NotTransaction(NotTransactionReason.PROMOTION))
+
+        assertThat(
+            parser.parse(danaEvent(text = "Saatnya nikmati kemudahan bertransaksi tanpa biaya tambahan. Pakai DANA CICIL👆")),
+        ).isEqualTo(ParseResult.NotTransaction(NotTransactionReason.PROMOTION))
+    }
+
+    @Test
+    fun parserVersionIsTwo() {
+        assertThat(parser.version).isEqualTo(2)
+    }
+
+    @Test
     fun supportsOnlyDanaPackage() {
         assertThat(parser.supports(danaEvent(text = "anything"))).isTrue()
         assertThat(parser.supports(danaEvent(packageName = "com.jago.digitalBanking", text = "anything"))).isFalse()

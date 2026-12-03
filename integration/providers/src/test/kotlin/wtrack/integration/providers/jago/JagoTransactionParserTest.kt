@@ -201,8 +201,114 @@ class JagoTransactionParserTest {
     }
 
     @Test
-    fun parserVersionIsTwo() {
-        assertThat(parser.version).isEqualTo(2)
+    fun parsesPaidReceivedTopUpAndMainPocketOnlyTransactions() = runTest {
+        val paid = parser.parse(
+            jagoEvent(
+                text = "You have paid Rp 5.000 to Warung Contoh. Need help? Contact Tanya Jago at 1500 746.",
+            ),
+        )
+        assertThat(paid).isEqualTo(
+            ParseResult.Success(
+                ParsedTransaction(
+                    amountMinor = 500_000L,
+                    currency = "IDR",
+                    direction = Direction.OUTFLOW,
+                    type = TransactionType.PURCHASE,
+                    occurredAtEpochMillis = null,
+                    merchantRaw = "Warung Contoh",
+                    description = "Paid to Warung Contoh",
+                    accountHint = null,
+                    providerReference = null,
+                    reportedBalanceMinor = null,
+                ),
+            ),
+        )
+
+        val received = parser.parse(
+            jagoEvent(
+                text = "You've received Rp21.000 from GoPay. Need help? Contact Tanya Jago at 1500 746.",
+            ),
+        )
+        assertThat(received).isEqualTo(
+            ParseResult.Success(
+                ParsedTransaction(
+                    amountMinor = 2_100_000L,
+                    currency = "IDR",
+                    direction = Direction.INFLOW,
+                    type = TransactionType.TRANSFER,
+                    occurredAtEpochMillis = null,
+                    merchantRaw = "GoPay",
+                    description = "Received from GoPay",
+                    accountHint = null,
+                    providerReference = null,
+                    reportedBalanceMinor = null,
+                ),
+            ),
+        )
+
+        val topUp = parser.parse(
+            jagoEvent(
+                text = "You've topped up Rp20.000 to DNID USER TEST. Need help? Contact Tanya Jago at 1500 746.",
+            ),
+        )
+        assertThat(topUp).isEqualTo(
+            ParseResult.Success(
+                ParsedTransaction(
+                    amountMinor = 2_000_000L,
+                    currency = "IDR",
+                    direction = Direction.OUTFLOW,
+                    type = TransactionType.TRANSFER,
+                    occurredAtEpochMillis = null,
+                    merchantRaw = "DNID USER TEST",
+                    description = "Top up to DNID USER TEST",
+                    accountHint = null,
+                    providerReference = null,
+                    reportedBalanceMinor = null,
+                ),
+            ),
+        )
+
+        val gopayTabunganSpend = parser.parse(
+            jagoEvent(
+                text = "You've paid Rp33.000 with GoPay Tabungan Transaction. Need help? Contact Tanya Jago at 1500 746.",
+            ),
+        )
+        assertThat(gopayTabunganSpend).isEqualTo(ParseResult.NotTransaction(NotTransactionReason.OTHER))
+
+        val mainPocketSpend = parser.parse(
+            jagoEvent(
+                text = "You've paid Rp33.000 with Main Pocket Transaction. Need help? Contact Tanya Jago at 1500 746.",
+            ),
+        )
+        assertThat(mainPocketSpend).isEqualTo(
+            ParseResult.Success(
+                ParsedTransaction(
+                    amountMinor = 3_300_000L,
+                    currency = "IDR",
+                    direction = Direction.OUTFLOW,
+                    type = TransactionType.PURCHASE,
+                    occurredAtEpochMillis = null,
+                    merchantRaw = "Main Pocket",
+                    description = "Paid with Main Pocket",
+                    accountHint = "Main Pocket",
+                    providerReference = null,
+                    reportedBalanceMinor = null,
+                ),
+            ),
+        )
+
+        val autoBudgetingPromo = parser.parse(
+            jagoEvent(
+                title = "Atur budget habis gajian tanpa repot? 😏",
+                text = "Coba fitur Auto-Budgeting, bisa atur uang dalam hitungan menit!",
+            ),
+        )
+        assertThat(autoBudgetingPromo).isEqualTo(ParseResult.NotTransaction(NotTransactionReason.PROMOTION))
+    }
+
+    @Test
+    fun parserVersionIsThree() {
+        assertThat(parser.version).isEqualTo(3)
     }
 
     @Test

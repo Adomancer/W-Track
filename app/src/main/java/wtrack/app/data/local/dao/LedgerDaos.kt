@@ -107,6 +107,27 @@ interface NotificationEventDao {
 
     @Query(
         """
+        SELECT * FROM notification_events
+        WHERE payload_json IS NOT NULL
+          AND (failure_reason = 'NO_PARSER'
+               OR processing_status IN ('NEEDS_REVIEW', 'PROCESSED'))
+        ORDER BY posted_at ASC, id ASC
+        """,
+    )
+    suspend fun getExportableSamplesOnce(): List<NotificationEventEntity>
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM notification_events
+        WHERE payload_json IS NOT NULL
+          AND (failure_reason = 'NO_PARSER'
+               OR processing_status IN ('NEEDS_REVIEW', 'PROCESSED'))
+        """,
+    )
+    suspend fun countExportableSamples(): Int
+
+    @Query(
+        """
         UPDATE notification_events
         SET payload_json = NULL,
             purge_after = NULL,

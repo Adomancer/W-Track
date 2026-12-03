@@ -2,13 +2,13 @@
 
 **Document Status:** Provider Discovery Registry (PRD v1.4 — Section 11 & Gate G1 Input)  
 **Primary Physical Test Device:** `vivo / iQOO Z10R` (`I2505`, Android 16 / API 36, Build `PD2512LF_EX_A_16.1.20.0.W20`, `arm64-v8a`)  
-**Last Updated:** 2026-11-22
+**Last Updated:** 2026-11-27
 
 ---
 
 ## 1. Initial PoC Provider Targets & Incremental Priority
 
-> **M3a Tooling Readiness (Unit & Hardware-Verified):** `LocaleNumberParser` (`PAR-12`), `ProviderDateTimeParser`, `SensitiveContentGuard`, `FixtureAnonymizer`, `ProviderCatalog` (`:integration:providers`), and `GateG1Evaluator` (`:app`) are implemented and tested. `ProviderParsers.registered()` now exposes `JagoTransactionParser` (`v2`), `DanaTransactionParser` (`v1`), and `BcaTransactionParser` (`v1`), verified both against anonymized unit fixtures and under SQLCipher on `iQOO Z10R` (`IngestionAndLedgerInstrumentedTest`).
+> **M3a Tooling Readiness (Unit & Hardware-Verified):** `LocaleNumberParser` (`PAR-12`), `ProviderDateTimeParser`, `SensitiveContentGuard`, `FixtureAnonymizer`, `ProviderCatalog` (`:integration:providers`), and `GateG1Evaluator` (`:app`) are implemented and tested. `ProviderParsers.registered()` now exposes `JagoTransactionParser` (`v3`), `DanaTransactionParser` (`v2`), and `BcaTransactionParser` (`v1`), verified both against anonymized unit fixtures and under SQLCipher on `iQOO Z10R` (`IngestionAndLedgerInstrumentedTest`).
 
 The owner has identified **three initial financial application targets** for PoC validation:
 
@@ -71,10 +71,10 @@ Verified directly against installed packages on the physical `vivo / iQOO Z10R` 
 
 **Empirical Verification Checklist (Bank Jago):**
 - [x] Do notifications distinguish Jago Pockets (*Kantong*) with an account hint (`ACC-05`, `PAR-02`)? *(Yes: Pocket-to-Pocket templates include explicit pocket names such as `"Main Pocket Pocket"` / `"<Pocket Name> Pocket"`. External transfer alerts do not carry pocket hints and fall back to the single Bank Jago account link.)*
-- [x] Are internal Pocket-to-Pocket movements pushed as notifications? How should direction (`INFLOW`/`OUTFLOW`) and `TRANSFER` type be classified? *(Yes: observed `"Rp... has been moved from your Main Pocket Pocket to your <Dest> Pocket."`, `"You've moved Rp... from <Src> Pocket to your <Dest> Pocket."`, and `"You've moved Rp... out of your <Src> Pocket."` Returning from a sub-pocket to Main Pocket uses `"out of your <Src> Pocket"` without repeating destination. Policy (`v2`): monitor `Main Pocket` exclusively (`OUTFLOW` when leaving `Main Pocket`, `INFLOW` when entering or returning to `Main Pocket`), and ignore sub-pocket <-> sub-pocket movements via `NotTransaction(OTHER)`.)*
-- [x] Which language(s) (`id-ID` vs `en-ID`) and number separators (`Rp50.000` vs `IDR 50,000.00`) appear? *(Observed English prose with Indonesian dot thousands formatting `Rp50.000` — no space after `Rp`.)*
+- [x] Are internal Pocket-to-Pocket movements pushed as notifications? How should direction (`INFLOW`/`OUTFLOW`) and `TRANSFER` type be classified? *(Yes: observed `"Rp... has been moved from your Main Pocket Pocket to your <Dest> Pocket."`, `"You've moved Rp... from <Src> Pocket to your <Dest> Pocket."`, and `"You've moved Rp... out of your <Src> Pocket."` Returning from a sub-pocket to Main Pocket uses `"out of your <Src> Pocket"` without repeating destination. Policy (`v3`): monitor `Main Pocket` exclusively (`OUTFLOW` when leaving `Main Pocket`, `INFLOW` when entering or returning to `Main Pocket`), ignore sub-pocket <-> sub-pocket movements and sub-pocket payments such as `"You've paid Rp33.000 with GoPay Tabungan Transaction."` via `NotTransaction(OTHER)` so GoPay Tabungan can be tracked separately without double-counting.)*
+- [x] Which language(s) (`id-ID` vs `en-ID`) and number separators (`Rp50.000` vs `IDR 50,000.00`) appear? *(Observed English prose with Indonesian dot thousands formatting `Rp50.000` or `Rp 5.000`.)*
 - [x] Does notification text carry a reliable timestamp/timezone or require `posted_at` fallback (`PAR-12`)? *(No timestamp inside text; requires `posted_at` fallback.)*
-- [ ] Are failed attempts, QRIS payments, and refunds/reversals pushed, and is a provider reference or balance reported? *(No `providerReference` or reported balance in transfer or pocket-move alerts; QRIS/failed/refund alerts still pending observation.)*
+- [x] Are failed attempts, QRIS payments, and refunds/reversals pushed, and is a provider reference or balance reported? *(QRIS/merchant payments use `"You have paid Rp 5.000 to <MERCHANT>."`, incoming GoPay/wallet transfers use `"You've received Rp21.000 from <SENDER>."`, and e-wallet top-ups use `"You've topped up Rp20.000 to <TARGET>."`; no `providerReference` or reported balance is included. Failed/refund alerts still pending observation.)*
 
 | Sample # (Anonymized) | Event Class | Direction (`INFLOW`/`OUTFLOW`) | Type | Language & Amount Format | Timestamp / TZ | Account Hint | Provider Ref | Balance Reported? | Ambiguities / Edge Cases |
 | :-: | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -84,6 +84,11 @@ Verified directly against installed packages on the physical `vivo / iQOO Z10R` 
 | `JAGO-04` | Main Pocket -> Sub-Pocket (`"Rp250.000 has been moved from your Main Pocket Pocket to your <DEST> Pocket."`) | `OUTFLOW` | `TRANSFER` | `en` text + `Rp250.000` (`id-ID` dot separator) | `posted_at` fallback | `"Main Pocket"` | None | No | Double `"Pocket"` suffix (`"Main Pocket Pocket"`) -> strip 1 trailing `" Pocket"` |
 | `JAGO-05` | Sub-Pocket -> Main Pocket (`"You've moved Rp250.000 out of your <SRC> Pocket..."`) | `INFLOW` | `TRANSFER` | `en` text + `Rp250.000` (`id-ID` dot separator) | `posted_at` fallback | `"Main Pocket"` | None | No | Destination omitted when returning to Main Pocket; if `<SRC>` is Main Pocket, treat as `OUTFLOW` |
 | `JAGO-06` | Sub-Pocket <-> Sub-Pocket (`"You've moved Rp1.000 from <SRC> Pocket to your <DEST> Pocket..."`) | `—` (`NotTransaction(OTHER)`) | `—` | `en` text + `Rp1.000` (`id-ID` dot separator) | `posted_at` | None | None | No | Strip `"Click here to see how to add money to Jago."` + Tanya Jago footer; ignore completely |
+| `JAGO-07` | Merchant / QRIS Paid (`"You have paid Rp 5.000 to <MERCHANT>..."`) | `OUTFLOW` | `PURCHASE` | `en` text + `Rp 5.000` (`id-ID` dot separator) | `posted_at` fallback | None | None | No | Space between `Rp` and digits; strip Tanya Jago footer |
+| `JAGO-08` | Received From Wallet (`"You've received Rp21.000 from <SENDER>..."`) | `INFLOW` | `TRANSFER` | `en` text + `Rp21.000` (`id-ID` dot separator) | `posted_at` fallback | None | None | No | Strip Tanya Jago footer |
+| `JAGO-09` | Top-Up E-Wallet (`"You've topped up Rp20.000 to <TARGET>..."`) | `OUTFLOW` | `TRANSFER` | `en` text + `Rp20.000` (`id-ID` dot separator) | `posted_at` fallback | None | None | No | Target may be masked (`DNID ...`) |
+| `JAGO-10` | Sub-Pocket Spend (`"You've paid Rp33.000 with GoPay Tabungan Transaction..."`) | `—` (`NotTransaction(OTHER)`) | `—` | `en` text + `Rp33.000` (`id-ID` dot separator) | `posted_at` | None | None | No | Ignored for Bank Jago (`Main Pocket` only) to avoid double-counting funds moved to GoPay Tabungan |
+| `JAGO-11` | Feature Promo (`"Atur budget habis gajian... Coba fitur Auto-Budgeting..."`) | `—` (`NotTransaction(PROMOTION)`) | `—` | No amount | `posted_at` | None | None | No | Non-monetary feature push on `foreground` channel |
 
 ---
 
@@ -99,11 +104,11 @@ Verified directly against installed packages on the physical `vivo / iQOO Z10R` 
   - OS posts an empty group summary (`notificationId = 0`, `notificationTag = "0|id.dana|g:Aggregate_AlertingSection"`, `isGroupSummary = true`)
 
 **Empirical Verification Checklist (DANA):**
-- [x] How reliably can transaction alerts be separated from high-volume promo/voucher/loyalty push notifications (`NotTransaction(PROMOTION)`)? *(Observed 5 quest/mission pushes vs 1 transfer alert on the same FCM channel; reliably filtered via no-amount quest/mission rules in `DanaTransactionParser`.)*
+- [x] How reliably can transaction alerts be separated from high-volume promo/voucher/loyalty push notifications (`NotTransaction(PROMOTION)`)? *(Observed quest/mission pushes, A+ Rewards coin promos mentioning `Rp400` / `Rp100Rb`, and DANA Cicil promos on the same FCM channel; filtered in `DanaTransactionParser` v2 even when promo text includes `Rp` prize amounts.)*
 - [ ] Do DANA QRIS/merchant payments funded directly from linked Bank Jago or BCA debit cards trigger notifications from **both** apps (*One payment, two notifiers*, `PRD Section 11`)?
 - [ ] Do pending vs completed payment updates reuse the same `(notification_id, tag)` or create separate keys?
 - [ ] Are refunds/cashback rewards distinguishable from `PURCHASE` / `TRANSFER` (`PAR-10`)?
-- [ ] Does DANA expose `provider_reference` or updated wallet balance in notification extras? *(Not present in incoming transfer notification; monitor outgoing/QRIS pushes.)*
+- [x] Does DANA expose `provider_reference` or updated wallet balance in notification extras? *(Not present in observed transfers or `"Pembayaran Rp27.000 ke INDOMARET berhasil."`; notably, DANA QRIS coin-claim pushes `"Transaksi QRIS-mu berhasil! Token kontribusimu sudah siap..."` omit the `Rp` amount completely and route to pre-filled `NeedsReview` as a manual entry reminder.)*
 
 | Sample # (Anonymized) | Event Class | Direction (`INFLOW`/`OUTFLOW`) | Type | Language & Amount Format | Timestamp / TZ | Account Hint | Provider Ref | Balance Reported? | Ambiguities / Edge Cases |
 | :-: | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -111,6 +116,10 @@ Verified directly against installed packages on the physical `vivo / iQOO Z10R` 
 | `DANA-02` | Quest Completed (`"Yay, kamu berhasil selesaikan quest!"`) | `—` (`NotTransaction(PROMOTION)`) | `—` | No amount | `posted_at` | None | None | No | Same channel as real tx; filter as `PROMOTION` |
 | `DANA-03` | Mission Reward (`"Misi selesai🎉 Yuk, klaim hadiahmu sekarang!"`) | `—` (`NotTransaction(PROMOTION)`) | `—` | No amount | `posted_at` | None | None | No | Same channel as real tx; filter as `PROMOTION` |
 | `DANA-04` | Android 16 Auto-Group Summary (`g:Aggregate_AlertingSection`) | `—` (`NotTransaction(OTHER)`) | `—` | Empty (`""`) | `posted_at` | None | None | No | `isGroupSummary=true`; must filter before blank-body check |
+| `DANA-05` | Merchant Payment (`"Pembayaran Rp27.000 ke <MERCHANT> berhasil."`) | `OUTFLOW` | `PURCHASE` | `id-ID` + `Rp27.000` | `posted_at` fallback | None | None | No | Outgoing merchant payment |
+| `DANA-06` | QRIS Coin Claim (`"Transaksi QRIS-mu berhasil! ... Klaim 20 Coin"`) | `OUTFLOW` *(NeedsReview)* | `PURCHASE` | No `Rp` amount in push | `posted_at` fallback | None | None | No | Must route to pre-filled `NeedsReview` (do not drop as `PROMOTION`) so user can fill missing amount |
+| `DANA-07` | Prize / A+ Rewards Promo (`"...menangin Saldo DANA Rp100Rb..."` / `"...klaim di A+ Rewards"`) | `—` (`NotTransaction(PROMOTION)`) | `—` | Contains promo `Rp` amount | `posted_at` | None | None | No | Filter as `PROMOTION` even though text mentions `Rp` amount |
+| `DANA-08` | DANA Cicil Promo (`"...Pakai DANA CICIL👆"`) | `—` (`NotTransaction(PROMOTION)`) | `—` | No amount | `posted_at` | None | None | No | Filter as `PROMOTION` |
 
 ---
 

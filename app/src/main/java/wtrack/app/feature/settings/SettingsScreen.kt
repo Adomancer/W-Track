@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import wtrack.app.R
+import wtrack.app.core.i18n.AppLanguage
 import wtrack.app.core.i18n.AppLocaleHelper
 import wtrack.app.core.theme.DarkColors
 import wtrack.app.core.theme.DarkWtrackExtendedColors
@@ -103,6 +104,7 @@ fun SettingsScreen(
     var showBackupSheet by remember { mutableStateOf(false) }
     var showCategoriesSheet by remember { mutableStateOf(false) }
     var showAppearanceSheet by remember { mutableStateOf(false) }
+    var showLanguageSheet by remember { mutableStateOf(false) }
     var showCurrencySecuritySheet by remember { mutableStateOf(false) }
 
     var pendingExportUri by remember { mutableStateOf<Uri?>(null) }
@@ -181,6 +183,8 @@ fun SettingsScreen(
         stringResource(R.string.settings_not_backed_up_yet)
     }
     val themeLabel = stringResource(state.settings.themeMode.labelRes())
+    val selectedLanguage = AppLocaleHelper.selectedLanguage(context)
+    val languageLabel = stringResource(selectedLanguage.labelRes())
     val appVersion = remember(context) { getAppVersionName(context) }
 
     Scaffold(
@@ -301,6 +305,12 @@ fun SettingsScreen(
                         title = stringResource(R.string.settings_appearance),
                         subtitle = themeLabel,
                         onClick = { showAppearanceSheet = true },
+                    )
+                    HorizontalDivider(color = ext.divider)
+                    V2SettingRow(
+                        title = stringResource(R.string.settings_language),
+                        subtitle = languageLabel,
+                        onClick = { showLanguageSheet = true },
                     )
                     HorizontalDivider(color = ext.divider)
                     V2SettingRow(
@@ -560,6 +570,65 @@ fun SettingsScreen(
                             onClick = { viewModel.setThemeMode(mode) },
                             modifier = Modifier.weight(1f),
                         )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+
+    // Sheet 3b: Language
+    if (showLanguageSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showLanguageSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.settings_language), style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = stringResource(R.string.settings_language_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                AppLanguage.entries.forEachIndexed { idx, lang ->
+                    val isSelected = selectedLanguage == lang
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                showLanguageSheet = false
+                                AppLocaleHelper.applyLanguage(context, lang)
+                            }
+                            .padding(horizontal = 4.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(lang.labelRes()),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                    if (idx < AppLanguage.entries.lastIndex) {
+                        HorizontalDivider(color = ext.divider)
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -1023,4 +1092,10 @@ private fun MiniThemePreview(
                 .background(line),
         )
     }
+}
+
+private fun AppLanguage.labelRes(): Int = when (this) {
+    AppLanguage.SYSTEM -> R.string.language_system
+    AppLanguage.INDONESIAN -> R.string.language_indonesian
+    AppLanguage.ENGLISH -> R.string.language_english
 }

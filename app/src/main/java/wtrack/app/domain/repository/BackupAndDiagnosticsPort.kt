@@ -81,6 +81,7 @@ interface BackupAndDiagnosticsPort {
     fun providerCatalogEntries(): List<ProviderCatalogEntry>
     suspend fun refreshAllowlistCache()
     suspend fun countRetainedM3aSamples(): Int
+    suspend fun countExportableSamples(): Int = countRetainedM3aSamples()
     suspend fun exportAnonymizedM3aSamples(
         outputStream: OutputStream,
         redactTerms: List<String> = emptyList(),

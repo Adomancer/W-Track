@@ -191,6 +191,20 @@ class ReviewViewModel @Inject constructor(
         }
     }
 
+    fun retryAll() {
+        val ids = uiState.value.items.map { it.id }
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                ids.forEach { id -> resolveNeedsReviewUseCase.retry(id) }
+            }.onSuccess {
+                actionMessage.value = UiText.Resource(R.string.msg_review_retry_done)
+            }.onFailure {
+                actionMessage.value = UiText.fromError(it, R.string.msg_review_retry_failed)
+            }
+        }
+    }
+
     fun clearMessage() {
         actionMessage.value = null
     }
