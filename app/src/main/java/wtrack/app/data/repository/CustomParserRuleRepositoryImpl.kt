@@ -52,18 +52,25 @@ class CustomParserRuleRepositoryImpl(
         val cleanedSourceId = request.sourceId.trim()
         if (cleanedSourceId.isEmpty()) throw ValidationException("Source package ID is required.")
 
-        val validationError = NotificationTemplateEngine.validateTemplate(request.templatePattern)
+        val validationError = when (request.ruleKind) {
+            wtrack.app.domain.model.CustomParserRuleKind.IGNORE ->
+                NotificationTemplateEngine.validateIgnorePattern(request.templatePattern)
+            wtrack.app.domain.model.CustomParserRuleKind.TRANSACTION ->
+                NotificationTemplateEngine.validateTemplate(request.templatePattern)
+        }
         if (validationError != null) throw ValidationException(validationError)
 
         val normalizedCurrency = request.currency.trim().uppercase()
-        if (normalizedCurrency.length != 3 || !normalizedCurrency.all { it in 'A'..'Z' }) {
-            throw ValidationException("Currency must be a 3-letter ISO code.")
-        }
-        if (request.transactionType == DomainTransactionType.ADJUSTMENT) {
-            throw ValidationException("Custom parser rules cannot produce ADJUSTMENT transactions.")
-        }
-        if (request.transactionType == DomainTransactionType.REFUND && request.direction == Direction.OUTFLOW) {
-            throw ValidationException("Refund rules must have INFLOW direction (PRD section 4.6).")
+        if (request.ruleKind == wtrack.app.domain.model.CustomParserRuleKind.TRANSACTION) {
+            if (normalizedCurrency.length != 3 || !normalizedCurrency.all { it in 'A'..'Z' }) {
+                throw ValidationException("Currency must be a 3-letter ISO code.")
+            }
+            if (request.transactionType == DomainTransactionType.ADJUSTMENT) {
+                throw ValidationException("Custom parser rules cannot produce ADJUSTMENT transactions.")
+            }
+            if (request.transactionType == DomainTransactionType.REFUND && request.direction == Direction.OUTFLOW) {
+                throw ValidationException("Refund rules must have INFLOW direction (PRD section 4.6).")
+            }
         }
 
         val db = holder.requireDatabase()
@@ -92,6 +99,7 @@ class CustomParserRuleRepositoryImpl(
                         accountHint = cleanedHint,
                         enabled = request.enabled,
                         updatedAt = now,
+                        ruleKind = request.ruleKind.name,
                     ),
                 )
                 existing.id
@@ -110,6 +118,7 @@ class CustomParserRuleRepositoryImpl(
                         enabled = request.enabled,
                         createdAt = now,
                         updatedAt = now,
+                        ruleKind = request.ruleKind.name,
                     ),
                 )
             }
@@ -128,6 +137,7 @@ class CustomParserRuleRepositoryImpl(
                     enabled = request.enabled,
                     createdAt = now,
                     updatedAt = now,
+                    ruleKind = request.ruleKind.name,
                 ),
             )
         }
@@ -144,6 +154,9 @@ class CustomParserRuleRepositoryImpl(
         holder.requireDatabase().customParserRuleDao().deleteById(id)
         ruleCache.refreshSnapshotNow()
     }
+
+    override fun generateIgnorePatternFromSample(sampleBody: String): String? =
+        NotificationTemplateEngine.generateIgnorePatternFromSample(sampleBody)
 
     override fun generateTemplateFromSample(
         sampleBody: String,

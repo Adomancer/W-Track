@@ -161,8 +161,93 @@ class DanaTransactionParserTest {
     }
 
     @Test
-    fun parserVersionIsTwo() {
-        assertThat(parser.version).isEqualTo(2)
+    fun routesElectricityTokenWithoutAmountToPrefilledNeedsReview() = runTest {
+        val result = parser.parse(
+            danaEvent(
+                title = "DANA",
+                text = "Yay! You bought electricity token. The number's 123456789012.",
+            ),
+        )
+        assertThat(result).isEqualTo(
+            ParseResult.NeedsReview(
+                reason = ReviewReason.UNKNOWN_FORMAT,
+                partial = PartialTransaction(
+                    amountMinor = null,
+                    currency = "IDR",
+                    direction = Direction.OUTFLOW,
+                    type = TransactionType.PURCHASE,
+                    description = "Pembelian Token Listrik PLN",
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun blocksRealCapturedDanaMarketingPromosAndVpushChannel() = runTest {
+        val fcmPromos = listOf(
+            "DANA" to "Baru di DANA: Fitur Komunitas, bisa atur acara sampai iuran anggotamu!",
+            "DANA" to "Cuma weekend! BONUS Beans 2x di Joy Games siap ditukar jadi Saldo DANA😍",
+            "DANA" to "Koleksi semua skinnya & dapetin kesempatan tiket Pokémon Run GRATIS!",
+            "DANA" to "Elektronikmu nambah lagi? Tambah daya listrik & bayar pakai DANA yuk💡",
+            "DANA" to "Yuk, pelajari cara SmartPay buat pembayaran kamu mudah dan cepat ✅",
+            "DANA" to "Jangan sampai kelewatan Skin Snorlax💤 Yuk, klaim gratis sekarang!",
+            "Gunakan DANA lewat Alipay+" to "Ajak Teman, Bayar, dan Menang Bersama!",
+        )
+        fcmPromos.forEach { (title, text) ->
+            assertThat(parser.parse(danaEvent(title = title, text = text)))
+                .isEqualTo(ParseResult.NotTransaction(NotTransactionReason.PROMOTION))
+        }
+
+        // VPushChannel_* marketing push without matching transaction format -> PROMOTION
+        assertThat(
+            parser.parse(
+                danaEvent(
+                    title = "Info Spesial",
+                    text = "Cek fitur terbaru sekarang!",
+                    channelId = "VPushChannel_0",
+                ),
+            ),
+        ).isEqualTo(ParseResult.NotTransaction(NotTransactionReason.PROMOTION))
+    }
+
+    @Test
+    fun parsesAdditionalIdEnTransactionsAndProtectsPromoNamedMerchants() = runTest {
+        val promoNamedMerchant = parser.parse(
+            danaEvent(text = "Pembayaran Rp27.000 ke TOKO VOUCHER HADIAH berhasil."),
+        ) as ParseResult.Success
+        assertThat(promoNamedMerchant.transaction.amountMinor).isEqualTo(2_700_000L)
+        assertThat(promoNamedMerchant.transaction.direction).isEqualTo(Direction.OUTFLOW)
+        assertThat(promoNamedMerchant.transaction.type).isEqualTo(TransactionType.PURCHASE)
+        assertThat(promoNamedMerchant.transaction.merchantRaw).isEqualTo("TOKO VOUCHER HADIAH")
+
+        val sendMoney = parser.parse(
+            danaEvent(text = "Kirim uang Rp50.000 ke BUDI SANTOSO berhasil."),
+        ) as ParseResult.Success
+        assertThat(sendMoney.transaction.amountMinor).isEqualTo(5_000_000L)
+        assertThat(sendMoney.transaction.direction).isEqualTo(Direction.OUTFLOW)
+        assertThat(sendMoney.transaction.type).isEqualTo(TransactionType.TRANSFER)
+        assertThat(sendMoney.transaction.merchantRaw).isEqualTo("BUDI SANTOSO")
+
+        val topUp = parser.parse(
+            danaEvent(text = "Isi saldo Rp100.000 dari Bank Jago berhasil."),
+        ) as ParseResult.Success
+        assertThat(topUp.transaction.amountMinor).isEqualTo(10_000_000L)
+        assertThat(topUp.transaction.direction).isEqualTo(Direction.INFLOW)
+        assertThat(topUp.transaction.type).isEqualTo(TransactionType.TRANSFER)
+        assertThat(topUp.transaction.merchantRaw).isEqualTo("Bank Jago")
+
+        val enPayment = parser.parse(
+            danaEvent(text = "Payment of Rp15.000 to Coffee Shop successful."),
+        ) as ParseResult.Success
+        assertThat(enPayment.transaction.amountMinor).isEqualTo(1_500_000L)
+        assertThat(enPayment.transaction.direction).isEqualTo(Direction.OUTFLOW)
+        assertThat(enPayment.transaction.type).isEqualTo(TransactionType.PURCHASE)
+        assertThat(enPayment.transaction.merchantRaw).isEqualTo("Coffee Shop")
+    }
+
+    @Test
+    fun parserVersionIsThree() {
+        assertThat(parser.version).isEqualTo(3)
     }
 
     @Test
@@ -176,6 +261,7 @@ class DanaTransactionParserTest {
         packageName: String = DanaTransactionParser.SOURCE_ID,
         title: String? = "DANA",
         text: String,
+        channelId: String = "fcm_default_channel_sound_2131951648",
         isGroupSummary: Boolean = false,
         isContentRedacted: Boolean = false,
     ): NotificationEvent = NotificationEvent(
@@ -185,7 +271,7 @@ class DanaTransactionParserTest {
         text = text,
         bigText = text.takeIf { it.isNotBlank() },
         subText = null,
-        channelId = "fcm_default_channel_sound_2131951648",
+        channelId = channelId,
         isGroupSummary = isGroupSummary,
         isContentRedacted = isContentRedacted,
         postedAtEpochMillis = 1_795_266_394_676L,

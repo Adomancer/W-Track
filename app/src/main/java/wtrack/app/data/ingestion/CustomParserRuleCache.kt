@@ -63,7 +63,7 @@ class CustomParserRuleCache(
                 """
                 SELECT id, source_id, name, title_contains, template_pattern, direction,
                        transaction_type, currency, number_locale, account_hint, enabled,
-                       created_at, updated_at
+                       created_at, updated_at, rule_kind
                 FROM custom_parser_rules
                 WHERE enabled = 1
                 ORDER BY updated_at DESC, id DESC
@@ -86,6 +86,7 @@ class CustomParserRuleCache(
                         enabled = c.getInt(10) != 0,
                         createdAt = c.getLong(11),
                         updatedAt = c.getLong(12),
+                        ruleKind = if (c.columnCount > 13 && !c.isNull(13)) c.getString(13) else "TRANSACTION",
                     ).toDomain()
                     map.getOrPut(rule.sourceId) { mutableListOf() }.add(rule)
                 }

@@ -26,6 +26,23 @@ data class SampleExportResult(
     val skippedSecurityCount: Int,
 )
 
+data class StatementImportPreviewSummary(
+    val accountId: Long,
+    val accountName: String,
+    val fileName: String?,
+    val providerLabel: String,
+    val newCount: Int,
+    val duplicateCount: Int,
+    val skippedRowCount: Int,
+    val reconciledReviewCount: Int,
+)
+
+data class StatementImportOutcome(
+    val importedCount: Int,
+    val reconciledReviewCount: Int,
+    val duplicateCount: Int,
+)
+
 data class ProviderCatalogEntry(
     val priority: Int,
     val id: String,
@@ -75,6 +92,17 @@ interface BackupAndDiagnosticsPort {
     ): BackupVerificationResult
     suspend fun restoreEncryptedBackup(passphrase: String, inputStream: InputStream): RestoreResult
     suspend fun exportCsv(outputStream: OutputStream): Int
+    suspend fun listActiveAccountsForImport(): List<Pair<Long, String>> = emptyList()
+    suspend fun previewStatementCsvImport(
+        accountId: Long,
+        fileName: String?,
+        csvContent: String,
+    ): StatementImportPreviewSummary = throw UnsupportedOperationException("Statement import not configured.")
+    suspend fun commitStatementCsvImport(
+        accountId: Long,
+        fileName: String?,
+        csvContent: String,
+    ): StatementImportOutcome = throw UnsupportedOperationException("Statement import not configured.")
     suspend fun wipeAllDataAndReset()
     fun readDiagnosticLogLines(limit: Int = 200): List<String>
     fun clearDiagnosticLogs()

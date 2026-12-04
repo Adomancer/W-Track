@@ -355,4 +355,6 @@ fun CustomParserRuleEntity.toDomain(): CustomParserRule = CustomParserRule(
     enabled = enabled,
     createdAt = createdAt,
     updatedAt = updatedAt,
+    ruleKind = runCatching { wtrack.app.domain.model.CustomParserRuleKind.valueOf(ruleKind) }
+        .getOrDefault(wtrack.app.domain.model.CustomParserRuleKind.TRANSACTION),
 )

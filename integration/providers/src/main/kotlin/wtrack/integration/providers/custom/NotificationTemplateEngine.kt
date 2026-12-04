@@ -14,6 +14,11 @@ import wtrack.integration.providers.common.ParseAmountResult
 import wtrack.integration.providers.common.ProviderNumberLocale
 import wtrack.integration.providers.common.SensitiveContentGuard
 
+enum class CustomRuleKind {
+    TRANSACTION,
+    IGNORE,
+}
+
 data class CustomParserRuleSpec(
     val id: Long,
     val sourceId: String,
@@ -26,6 +31,7 @@ data class CustomParserRuleSpec(
     val numberLocale: ProviderNumberLocale,
     val accountHint: String? = null,
     val updatedAt: Long = 0L,
+    val ruleKind: CustomRuleKind = CustomRuleKind.TRANSACTION,
 )
 
 data class TemplateSynthesisResult(
@@ -113,6 +119,71 @@ object NotificationTemplateEngine {
             return "Templates cannot target OTP, PIN, or security verification alerts."
         }
         return null
+    }
+
+    /**
+     * Validates a user-defined ignore/mute pattern (no `{AMOUNT}` required; supports `{IGNORE}`
+     * wildcards, must contain at least 4 literal non-whitespace characters, and cannot target OTP/PIN).
+     */
+    fun validateIgnorePattern(pattern: String): String? {
+        val normalized = NotificationParsingSupport.normalizeWhitespace(pattern)
+        if (normalized.isBlank()) return "Ignore pattern cannot be empty."
+        val literalOnly = placeholderRegex.replace(normalized, " ")
+            .replace(whitespaceRunRegex, "")
+            .trim()
+        if (literalOnly.length < 4) {
+            return "Ignore pattern must contain at least 4 characters so it does not silence unrelated alerts."
+        }
+        if (securityTriggerRegexes.any { it.containsMatchIn(literalOnly) }) {
+            return "Ignore patterns cannot target OTP, PIN, or security verification alerts."
+        }
+        return null
+    }
+
+    /**
+     * Synthesizes a reusable ignore/mute pattern from a real non-transaction notification body by
+     * replacing volatile currency amounts, dates/times, and long numbers with `{IGNORE}`.
+     */
+    fun generateIgnorePatternFromSample(sampleBody: String): String? {
+        val cleanSample = NotificationParsingSupport.trimTrailingNoise(
+            NotificationParsingSupport.normalizeWhitespace(sampleBody),
+        )
+        if (cleanSample.isBlank()) return null
+
+        val builder = StringBuilder(cleanSample)
+        val amounts = NotificationParsingSupport.findCurrencyAmounts(cleanSample)
+        for (amt in amounts.asReversed()) {
+            builder.replace(amt.startIndex, amt.endIndex, PLACEHOLDER_IGNORE)
+        }
+        var working = builder.toString()
+        working = dateTimeVolatileRegex.replace(working, PLACEHOLDER_IGNORE)
+        working = refVolatileRegex.replace(working, PLACEHOLDER_IGNORE)
+        working = longNumericVolatileRegex.replace(working, PLACEHOLDER_IGNORE)
+        working = repeatedIgnoreRegex.replace(working, "$PLACEHOLDER_IGNORE ")
+        val normalized = NotificationParsingSupport.normalizeWhitespace(working)
+        return when {
+            validateIgnorePattern(normalized) == null -> normalized
+            validateIgnorePattern(cleanSample) == null -> cleanSample
+            else -> null
+        }
+    }
+
+    private fun compileIgnorePattern(pattern: String): Regex? {
+        if (validateIgnorePattern(pattern) != null) return null
+        val normalized = NotificationParsingSupport.normalizeWhitespace(pattern)
+        val sb = StringBuilder()
+        var cursor = 0
+        placeholderRegex.findAll(normalized).forEach { match ->
+            if (match.range.first > cursor) {
+                appendEscapedLiteral(sb, normalized.substring(cursor, match.range.first))
+            }
+            sb.append(IGNORE_GROUP_PATTERN)
+            cursor = match.range.last + 1
+        }
+        if (cursor < normalized.length) {
+            appendEscapedLiteral(sb, normalized.substring(cursor))
+        }
+        return Regex(sb.toString(), setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     }
 
     fun compileTemplate(templatePattern: String): CompiledNotificationTemplate? {
@@ -293,7 +364,10 @@ object NotificationTemplateEngine {
         val cleanBody = NotificationParsingSupport.extractBestBody(event)
         if (cleanBody.isBlank()) return null
 
-        val sortedRules = rules
+        val txRules = rules.filter { it.ruleKind == CustomRuleKind.TRANSACTION }
+        val ignoreRules = rules.filter { it.ruleKind == CustomRuleKind.IGNORE }
+
+        val sortedRules = txRules
             .mapNotNull { rule ->
                 val compiled = compileTemplate(rule.templatePattern) ?: return@mapNotNull null
                 rule to compiled
@@ -379,6 +453,18 @@ object NotificationTemplateEngine {
                         providerReference = rawRef,
                     ),
                 )
+            }
+        }
+
+        val combinedText = NotificationParsingSupport.combineTitleAndBody(event)
+        for (rule in ignoreRules) {
+            val titleFilter = rule.titleContains?.trim()?.takeIf { it.isNotEmpty() }
+            if (titleFilter != null && !event.title.orEmpty().contains(titleFilter, ignoreCase = true)) {
+                continue
+            }
+            val compiledIgnore = compileIgnorePattern(rule.templatePattern) ?: continue
+            if (compiledIgnore.containsMatchIn(cleanBody) || compiledIgnore.containsMatchIn(combinedText)) {
+                return ParseResult.NotTransaction(NotTransactionReason.PROMOTION)
             }
         }
         return null

@@ -182,6 +182,54 @@ fun DashboardScreen(
             }
         }
 
+        // Block 1.5: Quiet Listener Health alert row when capture is off or disconnected
+        val captureNeedsAttention = !state.isLoading &&
+            (!state.captureSummary.isPermissionGranted || !state.captureSummary.isListenerConnected)
+        if (captureNeedsAttention) {
+            item(key = "capture-health-row") {
+                val isPermissionMissing = !state.captureSummary.isPermissionGranted
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = ext.divider)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .clickable(onClick = onOpenDiagnostics),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            V2StatusDot(
+                                color = if (isPermissionMissing) MaterialTheme.colorScheme.error else ext.warning,
+                            )
+                            Text(
+                                text = stringResource(
+                                    if (isPermissionMissing) {
+                                        R.string.dashboard_capture_permission_off
+                                    } else {
+                                        R.string.dashboard_capture_disconnected
+                                    },
+                                ),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    HorizontalDivider(color = ext.divider)
+                }
+            }
+        }
+
         // Block 2: Quiet Needs Review row (replaces boxed amber banner)
         if (state.pendingReviewCount > 0) {
             item(key = "needs-review-row") {

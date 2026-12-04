@@ -183,6 +183,63 @@ class ReviewViewModel @Inject constructor(
         }
     }
 
+    fun ignoreAndMuteSimilar(item: NeedsReviewItem) {
+        viewModelScope.launch {
+            val sampleBody = item.payloadBody
+                ?: item.payloadText?.let { text ->
+                    if (!item.payloadTitle.isNullOrBlank() && text.startsWith(item.payloadTitle)) {
+                        text.removePrefix(item.payloadTitle).trim()
+                    } else {
+                        text
+                    }
+                }
+            val pattern = sampleBody?.let { customParserRuleRepository.generateIgnorePatternFromSample(it) }
+            if (pattern.isNullOrBlank()) {
+                runCatching { resolveNeedsReviewUseCase.ignore(item.id) }
+                    .onSuccess { actionMessage.value = UiText.Resource(R.string.msg_review_ignored) }
+                    .onFailure { actionMessage.value = UiText.fromError(it, R.string.msg_review_ignore_failed) }
+                return@launch
+            }
+            runCatching {
+                val ruleName = "Ignore ${item.packageName.substringAfterLast('.')}: ${pattern.take(28)}"
+                customParserRuleRepository.upsertRule(
+                    UpsertCustomParserRuleRequest(
+                        sourceId = item.sourceId,
+                        name = ruleName,
+                        titleContains = null,
+                        templatePattern = pattern,
+                        direction = Direction.OUTFLOW,
+                        transactionType = DomainTransactionType.OTHER,
+                        currency = uiState.value.defaultCurrency,
+                        numberLocale = CustomNumberLocale.INDONESIAN,
+                        enabled = true,
+                        ruleKind = wtrack.app.domain.model.CustomParserRuleKind.IGNORE,
+                    ),
+                )
+                resolveNeedsReviewUseCase.ignore(item.id)
+                customParserRuleRepository.retryPendingReviewForSource(item.sourceId)
+            }.onSuccess {
+                actionMessage.value = UiText.Resource(R.string.msg_review_muted_similar)
+            }.onFailure { err ->
+                actionMessage.value = UiText.fromError(err, R.string.msg_review_ignore_failed)
+            }
+        }
+    }
+
+    fun ignoreAll() {
+        val ids = uiState.value.items.map { it.id }
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                ids.forEach { id -> resolveNeedsReviewUseCase.ignore(id) }
+            }.onSuccess {
+                actionMessage.value = UiText.Resource(R.string.msg_review_ignored_all)
+            }.onFailure {
+                actionMessage.value = UiText.fromError(it, R.string.msg_review_ignore_failed)
+            }
+        }
+    }
+
     fun retry(itemId: Long) {
         viewModelScope.launch {
             runCatching { resolveNeedsReviewUseCase.retry(itemId) }

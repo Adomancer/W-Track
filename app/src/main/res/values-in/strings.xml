@@ -657,4 +657,36 @@
     <string name="notif_capture_paused_body">Pencatatan notifikasi terjeda. Ketuk untuk membuka W-Track dan memeriksa akses listener.</string>
     <string name="notif_backup_reminder_title">Pengingat Cadangan W-Track</string>
     <string name="notif_backup_reminder_body">Saatnya membuat cadangan terenkripsi W-Track agar catatan keuangan tetap aman.</string>
+    <!-- Phase 2: Custom Ignore Rules, Review Bulk Dismiss, Onboarding Auto-Detect & Listener Health -->
+    <string name="review_always_ignore">Selalu abaikan</string>
+    <string name="review_dismiss_all">Abaikan semua</string>
+    <string name="review_dismiss_all_title">Abaikan semua item tertunda?</string>
+    <plurals name="review_dismiss_all_message">
+        <item quantity="other">Tindakan ini akan menghapus %1$d notifikasi dari antrean Tinjau tanpa mencatatnya sebagai transaksi.</item>
+    </plurals>
+    <string name="msg_review_muted_similar">Diabaikan dan notifikasi serupa akan otomatis dibisukan.</string>
+    <string name="msg_review_ignored_all">Semua item tinjau berhasil diabaikan.</string>
+    <string name="onboarding_detected_apps_title">Terdeteksi di HP kamu</string>
+    <string name="onboarding_detected_apps_subtitle">Pilih aplikasi bank &amp; e-wallet yang ingin langsung dibuatkan akun dan dipantau otomatis oleh W-Track.</string>
+    <plurals name="onboarding_add_detected_apps">
+        <item quantity="other">Tambah &amp; pantau %1$d aplikasi</item>
+    </plurals>
+    <plurals name="msg_onboarding_quick_setup_done">
+        <item quantity="other">%1$d akun berhasil ditambahkan dan pemantauan otomatis aktif.</item>
+    </plurals>
+    <string name="dashboard_capture_permission_off">Akses notifikasi mati · Ketuk untuk mengaktifkan</string>
+    <string name="dashboard_capture_disconnected">Pemantauan notifikasi terjeda · Ketuk untuk cek</string>
+
+    <!-- Phase 3: Statement History Import (CSV) & Reconciliation -->
+    <string name="settings_import_statement_csv">Impor mutasi (CSV)</string>
+    <string name="settings_import_pick_account_title">Impor riwayat mutasi</string>
+    <string name="settings_import_pick_account_desc">Pilih akun tujuan impor. Transaksi yang duplikat dengan notifikasi akan dilewati otomatis.</string>
+    <string name="settings_import_choose_csv">Pilih file CSV</string>
+    <string name="settings_import_preview_title">Pratinjau impor</string>
+    <string name="settings_import_preview_header">%1$s → %2$s</string>
+    <string name="settings_import_preview_counts">Transaksi baru: %1$d\nDuplikat dilewati: %2$d\nTinjau tertunda dicocokkan: %3$d\nBaris non-transaksi dilewati: %4$d</string>
+    <string name="settings_import_confirm_action">Impor %1$d</string>
+    <string name="msg_statement_import_no_accounts">Buat akun aktif terlebih dahulu sebelum mengimpor mutasi.</string>
+    <string name="msg_statement_import_failed">Gagal mengimpor mutasi: %1$s</string>
+    <string name="msg_statement_imported_summary">Berhasil mengimpor %1$d transaksi (%2$d duplikat dilewati, %3$d antrean tinjau dicocokkan).</string>
 </resources>

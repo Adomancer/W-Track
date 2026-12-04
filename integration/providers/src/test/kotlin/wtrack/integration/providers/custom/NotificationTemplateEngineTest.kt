@@ -12,6 +12,7 @@ import wtrack.integration.TransactionType
 import wtrack.integration.providers.common.ProviderNumberLocale
 import wtrack.integration.providers.dana.DanaTransactionParser
 import wtrack.integration.providers.generic.GenericNotificationFallbackParser
+import wtrack.integration.providers.jago.JagoTransactionParser
 
 class NotificationTemplateEngineTest {
 
@@ -179,5 +180,57 @@ class NotificationTemplateEngineTest {
         )
         assertThat(fallbackRes).isInstanceOf(ParseResult.NeedsReview::class.java)
         assertThat((fallbackRes as ParseResult.NeedsReview).partial?.amountMinor).isEqualTo(9_900_000L)
+    }
+
+    @Test
+    fun ignoreRuleMutesRecurringNoiseWithoutBlockingTransactionsOrTargetingSecurityNotices() = runTest {
+        assertThat(NotificationTemplateEngine.validateIgnorePattern("abc")).isNotNull()
+        assertThat(NotificationTemplateEngine.validateIgnorePattern("Kode OTP rahasia")).isNotNull()
+        assertThat(NotificationTemplateEngine.validateIgnorePattern("Cek fitur baru {IGNORE}")).isNull()
+
+        val synthesized = NotificationTemplateEngine.generateIgnorePatternFromSample(
+            "Menangin bonus Rp50.000 hari ini tanggal 12/04/2026!",
+        )
+        assertThat(synthesized).isNotNull()
+        assertThat(synthesized).contains("{IGNORE}")
+
+        val ignoreRule = CustomParserRuleSpec(
+            id = 50L,
+            sourceId = "com.jago.digitalBanking",
+            name = "Mute weekly feature",
+            titleContains = null,
+            templatePattern = "Cek fitur baru {IGNORE} di Jago",
+            direction = Direction.OUTFLOW,
+            transactionType = TransactionType.OTHER,
+            currency = "IDR",
+            numberLocale = ProviderNumberLocale.INDONESIAN,
+            ruleKind = CustomRuleKind.IGNORE,
+        )
+        val composite = CompositeSourceParser(
+            sourceId = "com.jago.digitalBanking",
+            builtInParser = JagoTransactionParser(),
+            customRules = listOf(ignoreRule),
+            fallbackParser = GenericNotificationFallbackParser(),
+        )
+
+        // Built-in UNKNOWN_FORMAT rescued by user IGNORE rule -> PROMOTION
+        val muted = composite.parse(
+            event(
+                sourceId = "com.jago.digitalBanking",
+                title = "Info",
+                text = "Cek fitur baru Investasi Saham di Jago sekarang!",
+            ),
+        )
+        assertThat(muted).isEqualTo(ParseResult.NotTransaction(NotTransactionReason.PROMOTION))
+
+        // Real built-in transaction is unaffected
+        val realTx = composite.parse(
+            event(
+                sourceId = "com.jago.digitalBanking",
+                title = "Jago",
+                text = "You have paid Rp 15.000 to Warung Kopi. Need help? Contact Tanya Jago at 1500 746.",
+            ),
+        )
+        assertThat(realTx).isInstanceOf(ParseResult.Success::class.java)
     }
 }

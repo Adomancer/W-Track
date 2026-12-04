@@ -58,6 +58,7 @@ class IngestionPipeline(
     private val deduplicationEngine: DeduplicationEngine = DeduplicationEngine(),
     private val ruleMatcher: CategoryRuleMatcher = CategoryRuleMatcher(),
     private val statusAlertNotifier: StatusAlertNotifier = NoOpStatusAlertNotifier,
+    private val transferAutoPairer: InternalTransferAutoPairer = InternalTransferAutoPairer(),
 ) {
     private val pipelineMutex = Mutex()
 
@@ -356,6 +357,7 @@ class IngestionPipeline(
             merchantKeyOrDesc = merchantOrDescKey,
             providerReference = parsed.providerReference,
             notificationKeyOrId = notifIdentityFallback,
+            transactionType = valid.transactionType,
         )
 
         if (dupMatch != null) {
@@ -439,33 +441,33 @@ class IngestionPipeline(
                 null
             }
 
-            db.transactionDao().insert(
-                TransactionEntity(
-                    accountId = resolvedAccountId,
-                    sourceId = event.sourceId,
-                    eventId = event.id,
-                    amountMinor = valid.amountMinor,
-                    currency = valid.currency,
-                    direction = valid.direction.name,
-                    transactionType = valid.transactionType.name,
-                    merchantId = merchantId,
-                    description = parsed.description?.trim(),
-                    note = null,
-                    occurredAt = valid.occurredAtEpochMillis,
-                    categoryId = defaultSystemCategoryId,
-                    categorySource = if (matchedRule != null) CategorySource.RULE.name else null,
-                    appliedRuleId = matchedRule?.id,
-                    status = TransactionStatus.CONFIRMED.name,
-                    fingerprint = fingerprint,
-                    parserVersion = parserVersion,
-                    originalJson = LocalJson.encodeOriginalSnapshot(snapshot),
-                    providerReference = parsed.providerReference?.trim(),
-                    relatedTransactionId = relatedTxId,
-                    reportedBalanceMinor = parsed.reportedBalanceMinor,
-                    createdAt = now,
-                    updatedAt = now,
-                ),
+            val savedTxEntity = TransactionEntity(
+                accountId = resolvedAccountId,
+                sourceId = event.sourceId,
+                eventId = event.id,
+                amountMinor = valid.amountMinor,
+                currency = valid.currency,
+                direction = valid.direction.name,
+                transactionType = valid.transactionType.name,
+                merchantId = merchantId,
+                description = parsed.description?.trim(),
+                note = null,
+                occurredAt = valid.occurredAtEpochMillis,
+                categoryId = defaultSystemCategoryId,
+                categorySource = if (matchedRule != null) CategorySource.RULE.name else null,
+                appliedRuleId = matchedRule?.id,
+                status = TransactionStatus.CONFIRMED.name,
+                fingerprint = fingerprint,
+                parserVersion = parserVersion,
+                originalJson = LocalJson.encodeOriginalSnapshot(snapshot),
+                providerReference = parsed.providerReference?.trim(),
+                relatedTransactionId = relatedTxId,
+                reportedBalanceMinor = parsed.reportedBalanceMinor,
+                createdAt = now,
+                updatedAt = now,
             )
+            val insertedTxId = db.transactionDao().insert(savedTxEntity)
+            transferAutoPairer.tryAutoPair(db, savedTxEntity.copy(id = insertedTxId), now)
 
             db.notificationEventDao().updateOutcome(
                 id = event.id,

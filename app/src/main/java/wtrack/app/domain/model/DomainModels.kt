@@ -104,6 +104,11 @@ data class NeedsReviewItem(
     val payloadBody: String? = null,
 )
 
+enum class CustomParserRuleKind {
+    TRANSACTION,
+    IGNORE,
+}
+
 data class CustomParserRule(
     val id: Long,
     val sourceId: String,
@@ -118,6 +123,7 @@ data class CustomParserRule(
     val enabled: Boolean,
     val createdAt: Long,
     val updatedAt: Long,
+    val ruleKind: CustomParserRuleKind = CustomParserRuleKind.TRANSACTION,
 )
 
 data class TransactionSource(

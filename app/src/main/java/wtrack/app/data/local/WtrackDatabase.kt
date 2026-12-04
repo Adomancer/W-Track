@@ -69,7 +69,7 @@ abstract class WtrackDatabase : RoomDatabase() {
 
     companion object {
         const val DATABASE_NAME = "wtrack.db"
-        const val SCHEMA_VERSION = 2
+        const val SCHEMA_VERSION = 3
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -100,6 +100,15 @@ abstract class WtrackDatabase : RoomDatabase() {
                 )
                 // Drop non-Room partial unique indexes before Room's post-migration schema
                 // validation runs; createCallback().onOpen() immediately re-installs them.
+                dropPartialUniqueIndexes(db)
+            }
+        }
+
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `custom_parser_rules` ADD COLUMN `rule_kind` TEXT NOT NULL DEFAULT 'TRANSACTION'",
+                )
                 dropPartialUniqueIndexes(db)
             }
         }

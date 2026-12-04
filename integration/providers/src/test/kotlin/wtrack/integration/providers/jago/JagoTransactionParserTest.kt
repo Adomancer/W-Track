@@ -307,8 +307,71 @@ class JagoTransactionParserTest {
     }
 
     @Test
-    fun parserVersionIsThree() {
-        assertThat(parser.version).isEqualTo(3)
+    fun blocksRealCapturedJagoMarketingPromosIncludingOnesWithRpAmounts() = runTest {
+        val promos = listOf(
+            "💛 Make your payday worth more with up to Rp1 million cashback!" to
+                "Buy gold from Rp500,000 and get up to Rp1 million cashback. Tap here!",
+            "Special interest for 14-day deposit!✨" to
+                "No quota, can be used multiple times!",
+            "Berapa tenor pas untuk dana darurat?" to
+                "👀 Cek penjelasan singkatnya di sini!",
+            "👀 Big Investment Returns? STOP!" to
+                "Don't get lured in! Beware of scams disguised as investment opportunities.",
+            "Rates up for Deposit Pocket & USD Pockets" to
+                "Tap to check out the latest rates on Jago!",
+            "Save early this month and earn up to 7.75% p.a.! 👈" to
+                "Open a Term Deposit, choose a 1- or 3-month term, and earn interest.",
+            "🎁 Win Up to Rp5 Million for Top Spender!" to
+                "Make more QRIS transactions and secure your spot this month🏆",
+            "💲New month: try forex investing!" to
+                "USD interest are up starting today, 3% p.a.!",
+            "Save in USD & get up to 4% p.a. 🤑" to
+                "Enjoy higher interest rates plus cashback",
+        )
+        promos.forEach { (title, text) ->
+            assertThat(parser.parse(jagoEvent(title = title, text = text)))
+                .isEqualTo(ParseResult.NotTransaction(NotTransactionReason.PROMOTION))
+        }
+    }
+
+    @Test
+    fun parsesIndonesianJagoTransactionsAndDoesNotFalsePositiveOnPromoWordsInMerchantName() = runTest {
+        val promoNamedMerchant = parser.parse(
+            jagoEvent(text = "You have paid Rp 25.000 to Toko Hadiah Voucher. Need help? Contact Tanya Jago at 1500 746."),
+        ) as ParseResult.Success
+        assertThat(promoNamedMerchant.transaction.amountMinor).isEqualTo(2_500_000L)
+        assertThat(promoNamedMerchant.transaction.direction).isEqualTo(Direction.OUTFLOW)
+        assertThat(promoNamedMerchant.transaction.type).isEqualTo(TransactionType.PURCHASE)
+        assertThat(promoNamedMerchant.transaction.merchantRaw).isEqualTo("Toko Hadiah Voucher")
+
+        val idSent = parser.parse(
+            jagoEvent(text = "BUDI SANTOSO telah mengirim Rp50.000 ke kamu. Butuh bantuan? Hubungi Tanya Jago di 1500 746."),
+        ) as ParseResult.Success
+        assertThat(idSent.transaction.amountMinor).isEqualTo(5_000_000L)
+        assertThat(idSent.transaction.direction).isEqualTo(Direction.INFLOW)
+        assertThat(idSent.transaction.type).isEqualTo(TransactionType.TRANSFER)
+        assertThat(idSent.transaction.merchantRaw).isEqualTo("BUDI SANTOSO")
+
+        val idPaid = parser.parse(
+            jagoEvent(text = "Kamu telah membayar Rp15.000 ke Warung Kopi."),
+        ) as ParseResult.Success
+        assertThat(idPaid.transaction.amountMinor).isEqualTo(1_500_000L)
+        assertThat(idPaid.transaction.direction).isEqualTo(Direction.OUTFLOW)
+        assertThat(idPaid.transaction.type).isEqualTo(TransactionType.PURCHASE)
+        assertThat(idPaid.transaction.merchantRaw).isEqualTo("Warung Kopi")
+
+        val idPocketOut = parser.parse(
+            jagoEvent(text = "Kamu memindahkan Rp40.000 keluar dari Kantong Tabungan Laptop."),
+        ) as ParseResult.Success
+        assertThat(idPocketOut.transaction.amountMinor).isEqualTo(4_000_000L)
+        assertThat(idPocketOut.transaction.direction).isEqualTo(Direction.INFLOW)
+        assertThat(idPocketOut.transaction.accountHint).isEqualTo("Main Pocket")
+        assertThat(idPocketOut.transaction.merchantRaw).isEqualTo("Tabungan Laptop")
+    }
+
+    @Test
+    fun parserVersionIsFour() {
+        assertThat(parser.version).isEqualTo(4)
     }
 
     @Test

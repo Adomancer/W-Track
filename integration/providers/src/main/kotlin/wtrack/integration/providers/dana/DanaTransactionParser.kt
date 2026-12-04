@@ -18,19 +18,27 @@ import wtrack.integration.providers.common.SensitiveContentGuard
  * Production parser for DANA (`id.dana`), grounded in verified `iQOO Z10R` Android 16 M3a &
  * daily-driver captures (`docs/PROVIDERS.md`).
  *
- * Handled patterns (v2):
- * - Incoming transfer: `Rp2.000 telah diterima dari <SENDER> 💰` -> `INFLOW` / `TRANSFER`
- * - Outgoing merchant payment: `Pembayaran Rp27.000 ke <MERCHANT> berhasil.` -> `OUTFLOW` / `PURCHASE`
- * - QRIS coin-claim pushes without Rp amount (`Transaksi QRIS-mu berhasil!`) -> pre-filled
- *   `NeedsReview` (`OUTFLOW` / `PURCHASE`) so the user can enter the missing amount manually.
- * - High-volume quest/mission/reward/promo pushes (including promos mentioning Rp prizes or DANA Cicil)
- *   on the same FCM channel -> [NotTransactionReason.PROMOTION]
+ * Handled patterns (v3):
+ * - Incoming transfer (ID/EN): `Rp2.000 telah diterima dari <SENDER> 💰` /
+ *   `You've received Rp2.000 from <SENDER>.` -> `INFLOW` / `TRANSFER`
+ * - Incoming top-up (ID): `Isi Saldo Rp50.000 berhasil.` / `Top up Rp50.000 dari <SRC> berhasil.` -> `INFLOW` / `TRANSFER`
+ * - Outgoing transfer (ID): `Kirim uang Rp50.000 ke <RECIPIENT> berhasil.` /
+ *   `Transfer Rp50.000 ke <RECIPIENT> berhasil.` -> `OUTFLOW` / `TRANSFER`
+ * - Outgoing merchant payment (ID/EN): `Pembayaran Rp27.000 ke <MERCHANT> berhasil.` /
+ *   `Payment of Rp27.000 to <MERCHANT> successful.` -> `OUTFLOW` / `PURCHASE`
+ * - QRIS coin-claim pushes (`Transaksi QRIS-mu berhasil!`) & PLN electricity token purchases
+ *   (`Yay! You bought electricity token...`) without Rp amount -> pre-filled `NeedsReview`
+ *   (`OUTFLOW` / `PURCHASE`) so the user can enter the missing amount manually.
+ * - High-volume quest/mission/reward/promo/feature pushes (including promos mentioning Rp prizes,
+ *   DANA Cicil, Joy Games, Alipay+, SmartPay, and `VPushChannel_*` marketing pushes) ->
+ *   [NotTransactionReason.PROMOTION], evaluated AFTER exact transaction patterns so real merchants
+ *   containing promo words (e.g. "Toko Hadiah") are never dropped.
  * - Android 16 auto-group summaries (`isGroupSummary = true`) -> [NotTransactionReason.OTHER]
  * - Unseen transaction templates route safely to [ReviewReason.UNKNOWN_FORMAT].
  */
 class DanaTransactionParser : TransactionParser {
     override val sourceId: String = SOURCE_ID
-    override val version: Int = 2
+    override val version: Int = 3
 
     override fun supports(event: NotificationEvent): Boolean = event.packageName == SOURCE_ID
 
@@ -39,7 +47,7 @@ class DanaTransactionParser : TransactionParser {
             return ParseResult.NotTransaction(NotTransactionReason.OTHER)
         }
         SensitiveContentGuard.inspectPreconditions(event)?.let { return it }
-        SensitiveContentGuard.inspectNonTransactionNotice(event)?.let { return it }
+        SensitiveContentGuard.inspectFailedAttempt(event)?.let { return it }
 
         val rawBody = (event.bigText?.takeIf { it.isNotBlank() } ?: event.text).trim()
         val cleanBody = rawBody.replace(multiSpaceRegex, " ").trim()
@@ -90,6 +98,60 @@ class DanaTransactionParser : TransactionParser {
             )
         }
 
+        outgoingTransferRegex.find(cleanBody)?.let { match ->
+            val rawAmount = match.groupValues[1]
+            val recipient = trimTrailingNoise(match.groupValues[2])
+            if (recipient.isNotEmpty()) {
+                return parseAmountMatch(
+                    rawAmount = rawAmount,
+                    counterparty = recipient,
+                    direction = Direction.OUTFLOW,
+                    type = TransactionType.TRANSFER,
+                    description = "Transfer ke $recipient",
+                )
+            }
+        }
+
+        incomingTopUpRegex.find(cleanBody)?.let { match ->
+            val rawAmount = match.groupValues[1]
+            val source = trimTrailingNoise(match.groupValues[2]).ifEmpty { "DANA Top Up" }
+            return parseAmountMatch(
+                rawAmount = rawAmount,
+                counterparty = source,
+                direction = Direction.INFLOW,
+                type = TransactionType.TRANSFER,
+                description = "Isi saldo dari $source",
+            )
+        }
+
+        enIncomingTransferRegex.find(cleanBody)?.let { match ->
+            val rawAmount = match.groupValues[1]
+            val sender = trimTrailingNoise(match.groupValues[2])
+            if (sender.isNotEmpty()) {
+                return parseAmountMatch(
+                    rawAmount = rawAmount,
+                    counterparty = sender,
+                    direction = Direction.INFLOW,
+                    type = TransactionType.TRANSFER,
+                    description = "Diterima dari $sender",
+                )
+            }
+        }
+
+        enOutgoingPaymentRegex.find(cleanBody)?.let { match ->
+            val rawAmount = match.groupValues[1]
+            val merchant = trimTrailingNoise(match.groupValues[2])
+            if (merchant.isNotEmpty()) {
+                return parseAmountMatch(
+                    rawAmount = rawAmount,
+                    counterparty = merchant,
+                    direction = Direction.OUTFLOW,
+                    type = TransactionType.PURCHASE,
+                    description = "Pembayaran ke $merchant",
+                )
+            }
+        }
+
         val amountToken = anyCurrencyAmountRegex.find(cleanBody)?.groupValues?.get(1)
         if (amountToken == null && qrisSuccessWithoutAmountRegex.containsMatchIn(cleanBody)) {
             return ParseResult.NeedsReview(
@@ -102,6 +164,25 @@ class DanaTransactionParser : TransactionParser {
                     description = "Pembayaran QRIS DANA",
                 ),
             )
+        }
+
+        if (amountToken == null && electricityTokenWithoutAmountRegex.containsMatchIn(cleanBody)) {
+            return ParseResult.NeedsReview(
+                reason = ReviewReason.UNKNOWN_FORMAT,
+                partial = PartialTransaction(
+                    amountMinor = null,
+                    currency = "IDR",
+                    direction = Direction.OUTFLOW,
+                    type = TransactionType.PURCHASE,
+                    description = "Pembelian Token Listrik PLN",
+                ),
+            )
+        }
+
+        SensitiveContentGuard.inspectPromoNotice(event)?.let { return it }
+
+        if (event.channelId?.startsWith(VPUSH_MARKETING_CHANNEL_PREFIX, ignoreCase = true) == true) {
+            return ParseResult.NotTransaction(NotTransactionReason.PROMOTION)
         }
 
         val combinedTitleAndBody = listOfNotNull(
@@ -198,6 +279,7 @@ class DanaTransactionParser : TransactionParser {
 
     companion object {
         const val SOURCE_ID = "id.dana"
+        private const val VPUSH_MARKETING_CHANNEL_PREFIX = "VPushChannel"
 
         private val multiSpaceRegex = Regex("""\s+""")
         private val incomingTransferRegex = Regex(
@@ -208,8 +290,28 @@ class DanaTransactionParser : TransactionParser {
             """^Pembayaran\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+ke\s+(.+?)\s+berhasil\.?$""",
             RegexOption.IGNORE_CASE,
         )
+        private val outgoingTransferRegex = Regex(
+            """^(?:(?:Kamu|Anda)\s+(?:telah\s+)?)?(?:Kirim\s+uang|Transfer)\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+ke\s+(.+?)\s+berhasil\.?$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val incomingTopUpRegex = Regex(
+            """^(?:Isi\s+saldo|Top[\s-]*up)\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)(?:\s+dari\s+(.+?))?\s+berhasil\.?$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val enIncomingTransferRegex = Regex(
+            """^You(?:'ve|’ve|\s+have)\s+received\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+from\s+(.+?)\.?$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val enOutgoingPaymentRegex = Regex(
+            """^Payment\s+of\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+to\s+(.+?)\s+(?:was\s+)?successful\.?$""",
+            RegexOption.IGNORE_CASE,
+        )
         private val qrisSuccessWithoutAmountRegex = Regex(
             """transaksi\s+qris(?:-mu)?\s+berhasil""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val electricityTokenWithoutAmountRegex = Regex(
+            """(?:bought\s+electricity\s+token|beli\s+token\s+listrik.*berhasil)""",
             RegexOption.IGNORE_CASE,
         )
         private val anyCurrencyAmountRegex = Regex(
@@ -229,6 +331,17 @@ class DanaTransactionParser : TransactionParser {
             Regex("""\bcheck[\s-]*in\s*(?:&|dan)\s*klaim\b""", RegexOption.IGNORE_CASE),
             Regex("""\bdana\s+cicil\b""", RegexOption.IGNORE_CASE),
             Regex("""\bklaim\s+\d+\s+coin\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bbaru\s+di\s+dana\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bjoy\s+games\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bbonus\s+beans\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bkoleksi\s+semua\s+skin""", RegexOption.IGNORE_CASE),
+            Regex("""\bklaim\s+gratis\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bajak\s+teman\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bmenang\s+bersama\b""", RegexOption.IGNORE_CASE),
+            Regex("""\balipay\+""", RegexOption.IGNORE_CASE),
+            Regex("""\btambah\s+daya\s+listrik\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bbayar\s+pakai\s+dana\s+yuk\b""", RegexOption.IGNORE_CASE),
+            Regex("""\byuk,?\s+pelajari\s+cara\b""", RegexOption.IGNORE_CASE),
         )
     }
 }

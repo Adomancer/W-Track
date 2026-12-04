@@ -219,10 +219,10 @@ class WtrackDatabaseConstraintTest {
             helper.writableDatabase.close()
             helper.close()
 
-            // Open with Room v2 + MIGRATION_1_2 and verify custom_parser_rules works and existing data survived
+            // Open with Room v3 + MIGRATION_1_2 & MIGRATION_2_3 and verify custom_parser_rules works and existing data survived
             val migrated = Room.databaseBuilder(context, WtrackDatabase::class.java, dbName)
                 .allowMainThreadQueries()
-                .addMigrations(WtrackDatabase.MIGRATION_1_2)
+                .addMigrations(WtrackDatabase.MIGRATION_1_2, WtrackDatabase.MIGRATION_2_3)
                 .addCallback(WtrackDatabase.createCallback())
                 .build()
             try {
@@ -244,6 +244,26 @@ class WtrackDatabaseConstraintTest {
                     ),
                 )
                 assertThat(id).isGreaterThan(0L)
+                val ignoreId = migrated.customParserRuleDao().insert(
+                    CustomParserRuleEntity(
+                        sourceId = "id.dana",
+                        name = "Mute Promo",
+                        titleContains = null,
+                        templatePattern = "Fitur baru {IGNORE}",
+                        direction = "OUTFLOW",
+                        transactionType = "OTHER",
+                        currency = "IDR",
+                        numberLocale = "INDONESIAN",
+                        accountHint = null,
+                        enabled = true,
+                        createdAt = 1_000L,
+                        updatedAt = 1_000L,
+                        ruleKind = "IGNORE",
+                    ),
+                )
+                assertThat(ignoreId).isGreaterThan(0L)
+                val stored = migrated.customParserRuleDao().getById(ignoreId)
+                assertThat(stored?.ruleKind).isEqualTo("IGNORE")
                 val restoredIndexes = buildList {
                     migrated.openHelper.readableDatabase
                         .query("SELECT name FROM sqlite_master WHERE type = 'index'")

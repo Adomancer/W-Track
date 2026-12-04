@@ -45,17 +45,26 @@ object SensitiveContentGuard {
         return null
     }
 
-    fun inspectNonTransactionNotice(event: NotificationEvent): ParseResult.NotTransaction? {
+    fun inspectFailedAttempt(event: NotificationEvent): ParseResult.NotTransaction? {
         val combined = listOfNotNull(event.title, event.text, event.bigText, event.subText)
             .joinToString(" ")
-        return when {
-            failedAttemptPatterns.any { it.containsMatchIn(combined) } ->
-                ParseResult.NotTransaction(NotTransactionReason.FAILED_ATTEMPT)
-
-            promoPatterns.any { it.containsMatchIn(combined) } ->
-                ParseResult.NotTransaction(NotTransactionReason.PROMOTION)
-
-            else -> null
+        return if (failedAttemptPatterns.any { it.containsMatchIn(combined) }) {
+            ParseResult.NotTransaction(NotTransactionReason.FAILED_ATTEMPT)
+        } else {
+            null
         }
     }
+
+    fun inspectPromoNotice(event: NotificationEvent): ParseResult.NotTransaction? {
+        val combined = listOfNotNull(event.title, event.text, event.bigText, event.subText)
+            .joinToString(" ")
+        return if (promoPatterns.any { it.containsMatchIn(combined) }) {
+            ParseResult.NotTransaction(NotTransactionReason.PROMOTION)
+        } else {
+            null
+        }
+    }
+
+    fun inspectNonTransactionNotice(event: NotificationEvent): ParseResult.NotTransaction? =
+        inspectFailedAttempt(event) ?: inspectPromoNotice(event)
 }

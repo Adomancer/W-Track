@@ -55,6 +55,7 @@ class WtrackBackupAndDiagnosticsPort(
     private val clock: Clock,
     private val captureStatusTracker: CaptureStatusTracker? = null,
     private val customParserRuleCache: CustomParserRuleCache? = null,
+    private val statementImportService: StatementImportService = StatementImportService(holder, clock),
 ) : BackupAndDiagnosticsPort {
 
     override suspend fun exportEncryptedBackup(
@@ -74,6 +75,43 @@ class WtrackBackupAndDiagnosticsPort(
         val accounts = accountRepository.getAllOnce()
         val categories = categoryRepository.getAllOnce()
         return csvExporter.writeTransactionsCsv(outputStream, transactions, accounts, categories)
+    }
+
+    override suspend fun listActiveAccountsForImport(): List<Pair<Long, String>> =
+        accountRepository.getAllOnce()
+            .filter { it.isActive }
+            .map { it.id to it.name }
+
+    override suspend fun previewStatementCsvImport(
+        accountId: Long,
+        fileName: String?,
+        csvContent: String,
+    ): wtrack.app.domain.repository.StatementImportPreviewSummary {
+        val preview = statementImportService.previewImport(accountId, fileName, csvContent)
+        return wtrack.app.domain.repository.StatementImportPreviewSummary(
+            accountId = preview.accountId,
+            accountName = preview.accountName,
+            fileName = preview.fileName,
+            providerLabel = preview.providerLabel,
+            newCount = preview.newCandidates.size,
+            duplicateCount = preview.duplicateCount,
+            skippedRowCount = preview.skippedRowCount,
+            reconciledReviewCount = preview.reconciledReviewCount,
+        )
+    }
+
+    override suspend fun commitStatementCsvImport(
+        accountId: Long,
+        fileName: String?,
+        csvContent: String,
+    ): wtrack.app.domain.repository.StatementImportOutcome {
+        val preview = statementImportService.previewImport(accountId, fileName, csvContent)
+        val result = statementImportService.commitImport(preview)
+        return wtrack.app.domain.repository.StatementImportOutcome(
+            importedCount = result.importedCount,
+            reconciledReviewCount = result.reconciledReviewCount,
+            duplicateCount = result.duplicateCount,
+        )
     }
 
     override suspend fun wipeAllDataAndReset() {
