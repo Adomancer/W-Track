@@ -58,6 +58,8 @@ class StatementImportService(
     private val holder: WtrackDatabaseHolder,
     private val clock: Clock,
     private val ruleMatcher: CategoryRuleMatcher = CategoryRuleMatcher(),
+    private val transferAutoPairer: wtrack.app.data.ingestion.InternalTransferAutoPairer =
+        wtrack.app.data.ingestion.InternalTransferAutoPairer(),
 ) {
 
     suspend fun previewImport(
@@ -222,33 +224,33 @@ class StatementImportService(
                     reconciledEvent.processingStatus == NotificationEventStatus.NEEDS_REVIEW.name &&
                     txDao.findByEventId(reconciledEvent.id) == null
 
-                txDao.insert(
-                    TransactionEntity(
-                        accountId = preview.accountId,
-                        sourceId = if (canBindEvent) reconciledEvent!!.sourceId else null,
-                        eventId = if (canBindEvent) reconciledEvent!!.id else null,
-                        amountMinor = row.amountMinor,
-                        currency = row.currency,
-                        direction = row.direction.name,
-                        transactionType = domainType.name,
-                        merchantId = merchantId,
-                        description = row.description ?: merchantRaw,
-                        note = "Imported (${preview.providerLabel})",
-                        occurredAt = row.occurredAtEpochMillis,
-                        categoryId = categoryId,
-                        categorySource = categorySource,
-                        appliedRuleId = matchedRule?.id,
-                        status = TransactionStatus.CONFIRMED.name,
-                        fingerprint = fp,
-                        parserVersion = null,
-                        originalJson = null,
-                        providerReference = row.providerReference,
-                        relatedTransactionId = null,
-                        reportedBalanceMinor = row.balanceAfterMinor,
-                        createdAt = now,
-                        updatedAt = now,
-                    ),
+                val txEntity = TransactionEntity(
+                    accountId = preview.accountId,
+                    sourceId = if (canBindEvent) reconciledEvent!!.sourceId else null,
+                    eventId = if (canBindEvent) reconciledEvent!!.id else null,
+                    amountMinor = row.amountMinor,
+                    currency = row.currency,
+                    direction = row.direction.name,
+                    transactionType = domainType.name,
+                    merchantId = merchantId,
+                    description = row.description ?: merchantRaw,
+                    note = "Imported (${preview.providerLabel})",
+                    occurredAt = row.occurredAtEpochMillis,
+                    categoryId = categoryId,
+                    categorySource = categorySource,
+                    appliedRuleId = matchedRule?.id,
+                    status = TransactionStatus.CONFIRMED.name,
+                    fingerprint = fp,
+                    parserVersion = null,
+                    originalJson = null,
+                    providerReference = row.providerReference,
+                    relatedTransactionId = null,
+                    reportedBalanceMinor = row.balanceAfterMinor,
+                    createdAt = now,
+                    updatedAt = now,
                 )
+                val insertedId = txDao.insert(txEntity)
+                transferAutoPairer.tryAutoPair(db, txEntity.copy(id = insertedId), now)
                 importedCount++
 
                 if (canBindEvent) {
