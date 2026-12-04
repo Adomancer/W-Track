@@ -253,6 +253,7 @@ data class UpsertCustomParserRuleRequest(
     val numberLocale: CustomNumberLocale = CustomNumberLocale.INDONESIAN,
     val accountHint: String? = null,
     val enabled: Boolean = true,
+    val ruleKind: wtrack.app.domain.model.CustomParserRuleKind = wtrack.app.domain.model.CustomParserRuleKind.TRANSACTION,
 )
 
 data class GeneratedParserTemplate(
@@ -289,6 +290,8 @@ interface CustomParserRuleRepository {
         merchantOrDescHint: String? = null,
         defaultCurrency: String = "IDR",
     ): GeneratedParserTemplate?
+
+    fun generateIgnorePatternFromSample(sampleBody: String): String? = null
 
     fun testRuleAgainstSample(
         templatePattern: String,

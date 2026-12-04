@@ -165,6 +165,7 @@ fun WtrackApp(rootViewModel: MainRootViewModel = hiltViewModel()) {
                         state = state,
                         onSelectBaseCurrency = rootViewModel::selectBaseCurrency,
                         onCreateFirstAccount = rootViewModel::createInitialAccount,
+                        onQuickSetupDetectedProviders = rootViewModel::quickSetupDetectedProviders,
                         onRestoreBackup = rootViewModel::restoreFromBackup,
                         onRunSelfCheck = rootViewModel::runCaptureSelfCheck,
                         onFinish = rootViewModel::finishOnboarding,

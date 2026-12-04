@@ -82,6 +82,7 @@ class MainRootViewModelTest {
             captureStatusRepository = throwingCaptureRepo,
             needsReviewRepository = throwingReviewRepo,
             accountRepository = throwingAccountRepo,
+            sourceRepository = FakeSourceAndEventRepository(),
             backupPort = FakeBackupAndDiagnosticsPort(),
             clock = FakeClock(),
             dispatcherProvider = TestDispatcherProvider(mainDispatcherRule.dispatcher),
@@ -111,6 +112,7 @@ class MainRootViewModelTest {
             captureStatusRepository = captureRepo,
             needsReviewRepository = FakeNeedsReviewRepository(),
             accountRepository = FakeAccountRepository(),
+            sourceRepository = FakeSourceAndEventRepository(),
             backupPort = FakeBackupAndDiagnosticsPort(),
             clock = FakeClock(),
             dispatcherProvider = TestDispatcherProvider(mainDispatcherRule.dispatcher),
@@ -142,6 +144,7 @@ class MainRootViewModelTest {
             captureStatusRepository = FakeCaptureStatusRepository(),
             needsReviewRepository = FakeNeedsReviewRepository(),
             accountRepository = FakeAccountRepository(),
+            sourceRepository = FakeSourceAndEventRepository(),
             backupPort = FakeBackupAndDiagnosticsPort(),
             clock = FakeClock(),
             dispatcherProvider = TestDispatcherProvider(mainDispatcherRule.dispatcher),
@@ -187,6 +190,7 @@ class MainRootViewModelTest {
             captureStatusRepository = FakeCaptureStatusRepository(),
             needsReviewRepository = FakeNeedsReviewRepository(),
             accountRepository = FakeAccountRepository(),
+            sourceRepository = FakeSourceAndEventRepository(),
             backupPort = FakeBackupAndDiagnosticsPort(),
             clock = mutableClock,
             dispatcherProvider = TestDispatcherProvider(mainDispatcherRule.dispatcher),
@@ -252,6 +256,7 @@ class MainRootViewModelTest {
             captureStatusRepository = FakeCaptureStatusRepository(),
             needsReviewRepository = FakeNeedsReviewRepository(),
             accountRepository = accountRepo,
+            sourceRepository = FakeSourceAndEventRepository(),
             backupPort = backupPort,
             clock = FakeClock(),
             dispatcherProvider = TestDispatcherProvider(mainDispatcherRule.dispatcher),
@@ -280,5 +285,49 @@ class MainRootViewModelTest {
             assertThat(created.estimatedBalanceMinor).isEqualTo(12_050L)
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun quickSetupDetectedProvidersCreatesAllowlistedLinkedAccountsInOneTap() = runTest {
+        val healthRepo = object : DatabaseHealthRepository {
+            override val state: Flow<DatabaseHealthState> = MutableStateFlow(DatabaseHealthState.Ready)
+            override suspend fun wipeAllDataAndReset() {}
+        }
+        val accountRepo = FakeAccountRepository()
+        val sourceRepo = FakeSourceAndEventRepository()
+        val vm = MainRootViewModel(
+            databaseHealthRepository = healthRepo,
+            settingsRepository = FakeSettingsRepository(AppSettings(onboardingCompleted = false)),
+            captureStatusRepository = FakeCaptureStatusRepository(),
+            needsReviewRepository = FakeNeedsReviewRepository(),
+            accountRepository = accountRepo,
+            sourceRepository = sourceRepo,
+            backupPort = FakeBackupAndDiagnosticsPort(),
+            clock = FakeClock(),
+            dispatcherProvider = TestDispatcherProvider(mainDispatcherRule.dispatcher),
+        )
+
+        vm.quickSetupDetectedProviders(
+            providers = listOf(
+                wtrack.app.feature.common.DetectedProviderApp(
+                    displayName = "Bank Jago",
+                    packageName = "com.jago.digitalBanking",
+                    accountType = wtrack.app.domain.model.AccountType.BANK,
+                    hasBuiltInParser = true,
+                ),
+                wtrack.app.feature.common.DetectedProviderApp(
+                    displayName = "DANA",
+                    packageName = "id.dana",
+                    accountType = wtrack.app.domain.model.AccountType.EWALLET,
+                    hasBuiltInParser = true,
+                ),
+            ),
+            currency = "IDR",
+        )
+        testScheduler.advanceUntilIdle()
+
+        assertThat(accountRepo.accountsFlow.value.map { it.name }).containsExactly("Bank Jago", "DANA")
+        assertThat(sourceRepo.sourcesFlow.value.filter { it.isAllowlisted }.map { it.packageName })
+            .containsExactly("com.jago.digitalBanking", "id.dana")
     }
 }

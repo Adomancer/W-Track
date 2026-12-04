@@ -81,6 +81,7 @@ data class CustomParserRuleDto(
     val enabled: Boolean,
     val createdAt: Long,
     val updatedAt: Long,
+    val ruleKind: String = "TRANSACTION",
 )
 
 @Serializable
@@ -360,7 +361,7 @@ class BackupService(
                     CustomParserRuleDto(
                         it.id, it.sourceId, it.name, it.titleContains, it.templatePattern,
                         it.direction, it.transactionType, it.currency, it.numberLocale,
-                        it.accountHint, it.enabled, it.createdAt, it.updatedAt,
+                        it.accountHint, it.enabled, it.createdAt, it.updatedAt, it.ruleKind,
                     )
                 },
             )
@@ -576,6 +577,7 @@ class BackupService(
                         enabled = it.enabled,
                         createdAt = it.createdAt,
                         updatedAt = it.updatedAt,
+                        ruleKind = it.ruleKind,
                     )
                 },
             )

@@ -668,4 +668,26 @@
     <string name="notif_capture_paused_body">Notification capture paused. Tap to open W-Track and check listener access.</string>
     <string name="notif_backup_reminder_title">W-Track Backup Reminder</string>
     <string name="notif_backup_reminder_body">Time for an encrypted W-Track backup to keep your ledger safe.</string>
+    <!-- Phase 2: Custom Ignore Rules, Review Bulk Dismiss, Onboarding Auto-Detect & Listener Health -->
+    <string name="review_always_ignore">Always ignore</string>
+    <string name="review_dismiss_all">Dismiss all</string>
+    <string name="review_dismiss_all_title">Dismiss all pending items?</string>
+    <plurals name="review_dismiss_all_message">
+        <item quantity="one">This will dismiss %1$d pending notification from Review without recording it.</item>
+        <item quantity="other">This will dismiss %1$d pending notifications from Review without recording them.</item>
+    </plurals>
+    <string name="msg_review_muted_similar">Ignored and muted similar notifications.</string>
+    <string name="msg_review_ignored_all">Dismissed all pending review items.</string>
+    <string name="onboarding_detected_apps_title">Detected on your phone</string>
+    <string name="onboarding_detected_apps_subtitle">Tap to pick the bank &amp; e-wallet apps you want W-Track to create accounts for and monitor automatically.</string>
+    <plurals name="onboarding_add_detected_apps">
+        <item quantity="one">Add &amp; monitor %1$d app</item>
+        <item quantity="other">Add &amp; monitor %1$d apps</item>
+    </plurals>
+    <plurals name="msg_onboarding_quick_setup_done">
+        <item quantity="one">Added %1$d account and enabled automatic monitoring.</item>
+        <item quantity="other">Added %1$d accounts and enabled automatic monitoring.</item>
+    </plurals>
+    <string name="dashboard_capture_permission_off">Notification access is off · Tap to enable</string>
+    <string name="dashboard_capture_disconnected">Notification capture paused · Tap to check</string>
 </resources>

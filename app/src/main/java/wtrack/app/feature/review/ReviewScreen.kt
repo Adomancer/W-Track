@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircleOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,6 +81,7 @@ fun ReviewScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val ext = WtrackTheme.colors
     var resolvingItem by remember { mutableStateOf<NeedsReviewItem?>(null) }
+    var showConfirmDismissAll by remember { mutableStateOf(false) }
 
     val activeLocale = AppLocaleHelper.activeLocale(LocalContext.current)
 
@@ -91,11 +93,20 @@ fun ReviewScreen(
                 onBack = onBack,
                 trailing = {
                     if (state.items.size > 1) {
-                        TextButton(onClick = viewModel::retryAll) {
-                            Text(
-                                text = stringResource(R.string.review_retry_all),
-                                style = MaterialTheme.typography.labelLarge,
-                            )
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            TextButton(onClick = viewModel::retryAll) {
+                                Text(
+                                    text = stringResource(R.string.review_retry_all),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                            TextButton(onClick = { showConfirmDismissAll = true }) {
+                                Text(
+                                    text = stringResource(R.string.review_dismiss_all),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
                         }
                     }
                 },
@@ -256,6 +267,14 @@ fun ReviewScreen(
                                 TextButton(onClick = { viewModel.retry(item.id) }) {
                                     Text(stringResource(R.string.action_retry))
                                 }
+                                if (!item.payloadText.isNullOrBlank()) {
+                                    TextButton(onClick = { viewModel.ignoreAndMuteSimilar(item) }) {
+                                        Text(
+                                            text = stringResource(R.string.review_always_ignore),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
                                 TextButton(onClick = { viewModel.ignore(item.id) }) {
                                     Text(
                                         text = stringResource(R.string.action_ignore),
@@ -268,6 +287,40 @@ fun ReviewScreen(
                 }
             }
         }
+    }
+
+    if (showConfirmDismissAll) {
+        AlertDialog(
+            onDismissRequest = { showConfirmDismissAll = false },
+            title = { Text(stringResource(R.string.review_dismiss_all_title)) },
+            text = {
+                Text(
+                    pluralStringResource(
+                        R.plurals.review_dismiss_all_message,
+                        state.items.size,
+                        state.items.size,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showConfirmDismissAll = false
+                        viewModel.ignoreAll()
+                    },
+                ) {
+                    Text(
+                        text = stringResource(R.string.review_dismiss_all),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmDismissAll = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
     }
 
     if (resolvingItem != null && state.accounts.isNotEmpty()) {

@@ -48,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -58,6 +59,7 @@ import wtrack.app.core.theme.WtrackTheme
 import wtrack.app.domain.model.AccountType
 import wtrack.app.domain.model.CurrencyRegistry
 import wtrack.app.feature.common.ActionFeedbackBanner
+import wtrack.app.feature.common.DetectedProviderApp
 import wtrack.app.feature.common.MoneyAmountTextField
 import wtrack.app.feature.common.ProviderPresets
 import wtrack.app.feature.common.V2SettingRow
@@ -71,6 +73,7 @@ fun OnboardingScreen(
     state: RootUiState.Onboarding,
     onSelectBaseCurrency: (String) -> Unit,
     onCreateFirstAccount: (String, String, AccountType, String, String) -> Unit,
+    onQuickSetupDetectedProviders: (List<DetectedProviderApp>, String) -> Unit = { _, _ -> },
     onRestoreBackup: (String, () -> InputStream?) -> Unit,
     onRunSelfCheck: () -> Unit = {},
     onFinish: () -> Unit,
@@ -79,6 +82,12 @@ fun OnboardingScreen(
     val context = LocalContext.current
     val ext = WtrackTheme.colors
     var stepIndex by rememberSaveable { mutableIntStateOf(0) }
+    val detectedApps = remember(context) {
+        ProviderPresets.detectInstalledProviders(context.packageManager)
+    }
+    var selectedDetectedPackages by remember(detectedApps) {
+        mutableStateOf(detectedApps.map { it.packageName }.toSet())
+    }
 
     var accountName by remember { mutableStateOf("") }
     var accountProvider by remember { mutableStateOf("") }
@@ -341,6 +350,58 @@ fun OnboardingScreen(
                     }
 
                     if (!state.hasAccounts) {
+                        if (detectedApps.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(
+                                    text = stringResource(R.string.onboarding_detected_apps_title),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                                Text(
+                                    text = stringResource(R.string.onboarding_detected_apps_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    detectedApps.forEach { app ->
+                                        val isSelected = app.packageName in selectedDetectedPackages
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = {
+                                                selectedDetectedPackages = if (isSelected) {
+                                                    selectedDetectedPackages - app.packageName
+                                                } else {
+                                                    selectedDetectedPackages + app.packageName
+                                                }
+                                            },
+                                            label = { Text(app.displayName) },
+                                        )
+                                    }
+                                }
+                                Button(
+                                    enabled = !state.isBusy && selectedDetectedPackages.isNotEmpty(),
+                                    onClick = {
+                                        val chosen = detectedApps.filter { it.packageName in selectedDetectedPackages }
+                                        onQuickSetupDetectedProviders(chosen, selectedCurrency)
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp),
+                                ) {
+                                    Text(
+                                        pluralStringResource(
+                                            R.plurals.onboarding_add_detected_apps,
+                                            selectedDetectedPackages.size,
+                                            selectedDetectedPackages.size,
+                                        ),
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = ext.divider)
+                        }
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(stringResource(R.string.onboarding_first_account), style = MaterialTheme.typography.labelLarge)
                             FlowRow(

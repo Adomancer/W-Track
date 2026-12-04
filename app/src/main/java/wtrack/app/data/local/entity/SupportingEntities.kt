@@ -258,4 +258,6 @@ data class CustomParserRuleEntity(
     val createdAt: Long,
     @ColumnInfo(name = "updated_at")
     val updatedAt: Long,
+    @ColumnInfo(name = "rule_kind", defaultValue = "'TRANSACTION'")
+    val ruleKind: String = "TRANSACTION",
 )

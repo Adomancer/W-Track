@@ -35,8 +35,10 @@ import wtrack.app.domain.repository.DatabaseHealthRepository
 import wtrack.app.domain.repository.NeedsReviewRepository
 import wtrack.app.domain.repository.ProviderCatalogEntry
 import wtrack.app.domain.repository.SettingsRepository
+import wtrack.app.domain.repository.SourceAndEventRepository
 import wtrack.app.domain.time.Clock
 import wtrack.app.domain.usecase.AppLockStateMachine
+import wtrack.app.feature.common.DetectedProviderApp
 import wtrack.app.feature.common.UiText
 
 sealed interface RootUiState {
@@ -79,6 +81,7 @@ class MainRootViewModel @Inject constructor(
     private val captureStatusRepository: CaptureStatusRepository,
     needsReviewRepository: NeedsReviewRepository,
     private val accountRepository: AccountRepository,
+    private val sourceRepository: SourceAndEventRepository,
     private val backupPort: BackupAndDiagnosticsPort,
     private val clock: Clock,
     private val dispatcherProvider: DispatcherProvider,
@@ -244,6 +247,59 @@ class MainRootViewModel @Inject constructor(
             }.onFailure { err ->
                 actionMessage.value = UiText.fromError(err, R.string.msg_failed_create_account)
             }
+        }
+    }
+
+    fun quickSetupDetectedProviders(
+        providers: List<DetectedProviderApp>,
+        currency: String,
+    ) {
+        if (providers.isEmpty()) return
+        viewModelScope.launch {
+            isBusy.value = true
+            val defaultCurrency = settingsRepository.current().baseCurrency.ifBlank { CurrencyRegistry.DEFAULT_CURRENCY }
+            val normalizedCurrency = currency.trim().uppercase().ifEmpty { defaultCurrency }
+            runCatching {
+                val existingNames = accountRepository.getAllOnce().map { it.name.lowercase() }.toMutableSet()
+                var addedCount = 0
+                providers.forEach { app ->
+                    sourceRepository.upsertSource(
+                        packageName = app.packageName,
+                        displayName = app.displayName,
+                        isAllowlisted = true,
+                        parserVersion = null,
+                    )
+                    if (existingNames.add(app.displayName.lowercase())) {
+                        val accountId = accountRepository.create(
+                            CreateAccountRequest(
+                                name = app.displayName,
+                                provider = app.displayName,
+                                accountType = app.accountType,
+                                currency = normalizedCurrency,
+                                initialBalanceMinor = null,
+                                initialBalanceAt = null,
+                            ),
+                        )
+                        accountRepository.linkAccountSource(
+                            accountId = accountId,
+                            sourceId = app.packageName,
+                            accountHint = null,
+                        )
+                        addedCount++
+                    }
+                }
+                settingsRepository.setBaseCurrency(normalizedCurrency)
+                addedCount
+            }.onSuccess { addedCount ->
+                actionMessage.value = UiText.PluralResource(
+                    R.plurals.msg_onboarding_quick_setup_done,
+                    addedCount,
+                    addedCount,
+                )
+            }.onFailure { err ->
+                actionMessage.value = UiText.fromError(err, R.string.msg_failed_create_account)
+            }
+            isBusy.value = false
         }
     }
 

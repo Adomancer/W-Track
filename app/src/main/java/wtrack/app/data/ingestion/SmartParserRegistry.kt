@@ -77,6 +77,10 @@ internal fun CustomParserRule.toSpec(): CustomParserRuleSpec = CustomParserRuleS
     numberLocale = numberLocale.toProviderLocale(),
     accountHint = accountHint,
     updatedAt = updatedAt,
+    ruleKind = when (ruleKind) {
+        wtrack.app.domain.model.CustomParserRuleKind.IGNORE -> wtrack.integration.providers.custom.CustomRuleKind.IGNORE
+        wtrack.app.domain.model.CustomParserRuleKind.TRANSACTION -> wtrack.integration.providers.custom.CustomRuleKind.TRANSACTION
+    },
 )
 
 internal fun DomainTransactionType.toIntegrationType(): TransactionType = when (this) {

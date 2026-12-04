@@ -5,6 +5,22 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Play-safe explicit package visibility for one-tap onboarding auto-detection (API 30+). -->
+    <queries>
+        <package android:name="com.jago.digitalBanking" />
+        <package android:name="id.dana" />
+        <package android:name="com.bca.mybca.omni.android" />
+        <package android:name="com.bca" />
+        <package android:name="com.gojek.app" />
+        <package android:name="ovo.id" />
+        <package android:name="com.shopee.id" />
+        <package android:name="id.co.seabank.id" />
+        <package android:name="com.bcadigital.blu" />
+        <package android:name="id.bmri.livin" />
+        <package android:name="id.co.bri.brimo" />
+        <package android:name="id.co.bni.wondr" />
+    </queries>
+
     <!-- Automatic cloud and device-transfer backups disabled per PRD DATA-08 / ADR-002. -->
     <application
         android:name=".WtrackApplication"
