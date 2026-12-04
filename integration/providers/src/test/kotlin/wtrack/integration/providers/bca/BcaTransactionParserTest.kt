@@ -140,6 +140,42 @@ class BcaTransactionParserTest {
     }
 
     @Test
+    fun parsesIndonesianMyBcaTemplatesBlocksPromosAndProtectsPromoNamedMerchants() = runTest {
+        val promoNamedCategory = parser.parse(
+            myBcaEvent(text = "You spent IDR 25,000.00 at Voucher & Gift."),
+        ) as ParseResult.Success
+        assertThat(promoNamedCategory.transaction.amountMinor).isEqualTo(2_500_000L)
+        assertThat(promoNamedCategory.transaction.direction).isEqualTo(Direction.OUTFLOW)
+        assertThat(promoNamedCategory.transaction.type).isEqualTo(TransactionType.PURCHASE)
+        assertThat(promoNamedCategory.transaction.merchantRaw).isEqualTo("Voucher & Gift")
+
+        val idIncoming = parser.parse(
+            myBcaEvent(text = "Anda menerima Rp50.000 dari BUDI SANTOSO pada kategori Transfer Rekening."),
+        ) as ParseResult.Success
+        assertThat(idIncoming.transaction.amountMinor).isEqualTo(5_000_000L)
+        assertThat(idIncoming.transaction.direction).isEqualTo(Direction.INFLOW)
+        assertThat(idIncoming.transaction.type).isEqualTo(TransactionType.TRANSFER)
+        assertThat(idIncoming.transaction.merchantRaw).isEqualTo("BUDI SANTOSO")
+
+        val idOutgoing = parser.parse(
+            myBcaEvent(text = "Anda mengeluarkan Rp35.000 di Makanan & Minuman."),
+        ) as ParseResult.Success
+        assertThat(idOutgoing.transaction.amountMinor).isEqualTo(3_500_000L)
+        assertThat(idOutgoing.transaction.direction).isEqualTo(Direction.OUTFLOW)
+        assertThat(idOutgoing.transaction.type).isEqualTo(TransactionType.PURCHASE)
+        assertThat(idOutgoing.transaction.merchantRaw).isEqualTo("Makanan & Minuman")
+
+        assertThat(
+            parser.parse(myBcaEvent(title = "myBCA", text = "Nikmati kemudahan transaksi QRIS dengan cashback menarik!")),
+        ).isEqualTo(ParseResult.NotTransaction(NotTransactionReason.PROMOTION))
+    }
+
+    @Test
+    fun parserVersionIsTwo() {
+        assertThat(parser.version).isEqualTo(2)
+    }
+
+    @Test
     fun supportsOnlyMyBcaPackage() {
         assertThat(parser.supports(myBcaEvent(text = "anything"))).isTrue()
         assertThat(parser.supports(myBcaEvent(packageName = "com.bca", text = "anything"))).isFalse()

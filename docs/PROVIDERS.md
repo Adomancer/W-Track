@@ -2,13 +2,13 @@
 
 **Document Status:** Provider Discovery Registry (PRD v1.4 — Section 11 & Gate G1 Input)  
 **Primary Physical Test Device:** `vivo / iQOO Z10R` (`I2505`, Android 16 / API 36, Build `PD2512LF_EX_A_16.1.20.0.W20`, `arm64-v8a`)  
-**Last Updated:** 2026-11-27
+**Last Updated:** 2026-12-04
 
 ---
 
 ## 1. Initial PoC Provider Targets & Incremental Priority
 
-> **M3a Tooling Readiness (Unit & Hardware-Verified):** `LocaleNumberParser` (`PAR-12`), `ProviderDateTimeParser`, `SensitiveContentGuard`, `FixtureAnonymizer`, `ProviderCatalog` (`:integration:providers`), and `GateG1Evaluator` (`:app`) are implemented and tested. `ProviderParsers.registered()` now exposes `JagoTransactionParser` (`v3`), `DanaTransactionParser` (`v2`), and `BcaTransactionParser` (`v1`), verified both against anonymized unit fixtures and under SQLCipher on `iQOO Z10R` (`IngestionAndLedgerInstrumentedTest`).
+> **M3a Tooling Readiness (Unit & Hardware-Verified):** `LocaleNumberParser` (`PAR-12`), `ProviderDateTimeParser`, `SensitiveContentGuard`, `FixtureAnonymizer`, `ProviderCatalog` (`:integration:providers`), and `GateG1Evaluator` (`:app`) are implemented and tested. `ProviderParsers.registered()` now exposes `JagoTransactionParser` (`v4`), `DanaTransactionParser` (`v3`), and `BcaTransactionParser` (`v2`), verified both against anonymized unit fixtures and under SQLCipher on `iQOO Z10R` (`IngestionAndLedgerInstrumentedTest`).
 
 The owner has identified **three initial financial application targets** for PoC validation:
 
@@ -89,12 +89,14 @@ Verified directly against installed packages on the physical `vivo / iQOO Z10R` 
 | `JAGO-09` | Top-Up E-Wallet (`"You've topped up Rp20.000 to <TARGET>..."`) | `OUTFLOW` | `TRANSFER` | `en` text + `Rp20.000` (`id-ID` dot separator) | `posted_at` fallback | None | None | No | Target may be masked (`DNID ...`) |
 | `JAGO-10` | Sub-Pocket Spend (`"You've paid Rp33.000 with GoPay Tabungan Transaction..."`) | `—` (`NotTransaction(OTHER)`) | `—` | `en` text + `Rp33.000` (`id-ID` dot separator) | `posted_at` | None | None | No | Ignored for Bank Jago (`Main Pocket` only) to avoid double-counting funds moved to GoPay Tabungan |
 | `JAGO-11` | Feature Promo (`"Atur budget habis gajian... Coba fitur Auto-Budgeting..."`) | `—` (`NotTransaction(PROMOTION)`) | `—` | No amount | `posted_at` | None | None | No | Non-monetary feature push on `foreground` channel |
+| `JAGO-12` | Monetary Promo (`"Buy gold from Rp500,000 and get up to Rp1 million cashback..."` / `"Win Up to Rp5 Million for Top Spender!"`) | `—` (`NotTransaction(PROMOTION)`) | `—` | Contains promo `Rp` amount | `posted_at` | None | None | No | Must filter as `PROMOTION` AFTER exact transaction regexes even when promo mentions `Rp` |
+| `JAGO-13` | Deposit / Forex / Scam-Tips Push (`"Special interest for 14-day deposit!"` / `"earn up to 7.75% p.a."` / `"Beware of scams..."`) | `—` (`NotTransaction(PROMOTION)`) | `—` | No `Rp` amount | `posted_at` | None | None | No | Marketing headline as `title` (not `"Jago"`) and no Tanya Jago footer |
 
 ---
 
 ### 4.2 Priority 2 — DANA
 - **Verified Package ID(s):** `id.dana`
-- **Installed App Version & Channels:** `v2.152.0` (`versionCode=21520016`); `POST_NOTIFICATIONS: granted=true`; observed channel: `fcm_default_channel_sound_2131951648` (shared by both transaction alerts and quest/mission pushes)
+- **Installed App Version & Channels:** `v2.152.0` (`versionCode=21520016`); `POST_NOTIFICATIONS: granted=true`; observed channels: `fcm_default_channel_sound_2131951648` / `fcm_default_channel_sound_2131951645` (shared by transaction alerts and quest/promo pushes; numeric suffix changes across app updates) and `VPushChannel_0` (Vivo Push marketing promos such as Alipay+)
 - **Notification Fields Observed (`title` / `text` / `bigText` / `subText` / `channelId` / `isGroupSummary`):**
   - Transfer In: `title = "DANA"`, `text` and `bigText` contain `"Rp2.000 telah diterima dari <SENDER> 💰"`, `subText = null`, `channelId = "fcm_default_channel_sound_2131951648"`, `isGroupSummary = false`
   - Quest / Mission Noise: `title = "DANA"`, `"Yay, kamu berhasil selesaikan quest!"` / `"Misi selesai🎉 Yuk, klaim hadiahmu sekarang!"` on the same channel
@@ -120,6 +122,8 @@ Verified directly against installed packages on the physical `vivo / iQOO Z10R` 
 | `DANA-06` | QRIS Coin Claim (`"Transaksi QRIS-mu berhasil! ... Klaim 20 Coin"`) | `OUTFLOW` *(NeedsReview)* | `PURCHASE` | No `Rp` amount in push | `posted_at` fallback | None | None | No | Must route to pre-filled `NeedsReview` (do not drop as `PROMOTION`) so user can fill missing amount |
 | `DANA-07` | Prize / A+ Rewards Promo (`"...menangin Saldo DANA Rp100Rb..."` / `"...klaim di A+ Rewards"`) | `—` (`NotTransaction(PROMOTION)`) | `—` | Contains promo `Rp` amount | `posted_at` | None | None | No | Filter as `PROMOTION` even though text mentions `Rp` amount |
 | `DANA-08` | DANA Cicil Promo (`"...Pakai DANA CICIL👆"`) | `—` (`NotTransaction(PROMOTION)`) | `—` | No amount | `posted_at` | None | None | No | Filter as `PROMOTION` |
+| `DANA-09` | PLN Electricity Token (`"Yay! You bought electricity token. The number's <TOKEN>."`) | `OUTFLOW` *(NeedsReview)* | `PURCHASE` | No `Rp` amount in push | `posted_at` fallback | None | None | No | Route to pre-filled `NeedsReview` (`"Pembelian Token Listrik PLN"`) so user can enter missing amount |
+| `DANA-10` | Feature / Game / Alipay+ Promos (`"Baru di DANA: Fitur Komunitas..."`, `"BONUS Beans 2x di Joy Games"`, `"Gunakan DANA lewat Alipay+"` on `VPushChannel_0`) | `—` (`NotTransaction(PROMOTION)`) | `—` | No amount | `posted_at` | None | None | No | Filter as `PROMOTION` (including `VPushChannel_*` marketing channel) |
 
 ---
 

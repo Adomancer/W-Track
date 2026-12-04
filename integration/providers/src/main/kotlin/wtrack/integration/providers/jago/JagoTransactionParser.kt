@@ -18,23 +18,28 @@ import wtrack.integration.providers.common.SensitiveContentGuard
  * Production parser for Bank Jago (`com.jago.digitalBanking`), grounded in verified `iQOO Z10R`
  * Android 16 M3a & daily-driver captures (`docs/PROVIDERS.md`).
  *
- * Handled patterns (v3):
- * - Incoming transfer: `<SENDER> has sent Rp50.000 to you.` / `You've received Rp21.000 from <SENDER>.` -> `INFLOW` / `TRANSFER`
- * - Outgoing transfer: `You've transferred Rp50.000 to <RECIPIENT>.` -> `OUTFLOW` / `TRANSFER`
- * - Outgoing payment: `You have paid Rp 5.000 to <MERCHANT>.` -> `OUTFLOW` / `PURCHASE`
- * - Top-up: `You've topped up Rp20.000 to <TARGET>.` -> `OUTFLOW` / `TRANSFER`
- * - Pocket payment: `You've paid Rp33.000 with <POCKET> Transaction.` -> `OUTFLOW` / `PURCHASE` if
- *   `Main Pocket`, or [NotTransactionReason.OTHER] for sub-pockets (e.g., GoPay Tabungan) to keep
- *   Bank Jago strictly tracking `Main Pocket` and prevent double-counting.
- * - Pocket-to-Pocket movements (`passive`, `active`, `out-of-pocket`): monitors `Main Pocket`
+ * Handled patterns (v4):
+ * - Incoming transfer (EN/ID): `<SENDER> has sent Rp50.000 to you.` / `You've received Rp21.000 from <SENDER>.` /
+ *   `<SENDER> telah mengirim Rp50.000 ke kamu.` / `Kamu menerima Rp21.000 dari <SENDER>.` -> `INFLOW` / `TRANSFER`
+ * - Outgoing transfer (EN/ID): `You've transferred Rp50.000 to <RECIPIENT>.` /
+ *   `Kamu telah transfer Rp50.000 ke <RECIPIENT>.` -> `OUTFLOW` / `TRANSFER`
+ * - Outgoing payment (EN/ID): `You have paid Rp 5.000 to <MERCHANT>.` /
+ *   `Kamu telah membayar Rp 5.000 ke <MERCHANT>.` -> `OUTFLOW` / `PURCHASE`
+ * - Top-up (EN/ID): `You've topped up Rp20.000 to <TARGET>.` /
+ *   `Kamu telah top up Rp20.000 ke <TARGET>.` -> `OUTFLOW` / `TRANSFER`
+ * - Pocket payment (EN/ID): `You've paid Rp33.000 with <POCKET> Transaction.` -> `OUTFLOW` / `PURCHASE` if
+ *   `Main Pocket` (`Kantong Utama`), or [NotTransactionReason.OTHER] for sub-pockets (e.g., GoPay Tabungan).
+ * - Pocket-to-Pocket movements (`passive`, `active`, `out-of-pocket`, EN/ID): monitors `Main Pocket`
  *   (`Kantong Utama`) exclusively, ignoring sub-pocket <-> sub-pocket movements as [NotTransactionReason.OTHER].
- * - Feature promos without amounts (e.g., Auto-Budgeting) -> [NotTransactionReason.PROMOTION].
+ * - Marketing/deposit/investment/education promos (including promos mentioning Rp amounts) ->
+ *   [NotTransactionReason.PROMOTION], evaluated AFTER exact transaction patterns so real merchants
+ *   whose names contain promo words (e.g. "Toko Hadiah") are never dropped.
  * - Android 16 auto-group summaries (`isGroupSummary = true`) -> [NotTransactionReason.OTHER].
  * - Unseen Jago templates route safely to [ReviewReason.UNKNOWN_FORMAT] without guessing direction.
  */
 class JagoTransactionParser : TransactionParser {
     override val sourceId: String = SOURCE_ID
-    override val version: Int = 3
+    override val version: Int = 4
 
     override fun supports(event: NotificationEvent): Boolean = event.packageName == SOURCE_ID
 
@@ -43,7 +48,7 @@ class JagoTransactionParser : TransactionParser {
             return ParseResult.NotTransaction(NotTransactionReason.OTHER)
         }
         SensitiveContentGuard.inspectPreconditions(event)?.let { return it }
-        SensitiveContentGuard.inspectNonTransactionNotice(event)?.let { return it }
+        SensitiveContentGuard.inspectFailedAttempt(event)?.let { return it }
 
         val rawBody = (event.bigText?.takeIf { it.isNotBlank() } ?: event.text).trim()
         val cleanBody = rawBody
@@ -140,31 +145,110 @@ class JagoTransactionParser : TransactionParser {
         }
 
         outOfPocketRegex.find(cleanBody)?.let { match ->
-            val sourcePocket = normalizePocketName(match.groupValues[2])
-            val (direction, counterparty, description) = if (isMainPocket(sourcePocket)) {
-                Triple(Direction.OUTFLOW, "Jago Pocket", "Moved out of $MAIN_POCKET_HINT")
-            } else {
-                Triple(Direction.INFLOW, sourcePocket, "Moved from $sourcePocket to $MAIN_POCKET_HINT")
-            }
-            return parseTransferMatch(
+            return resolveOutOfPocketMove(
                 rawAmount = match.groupValues[1],
-                counterparty = counterparty,
-                direction = direction,
-                description = description,
-                accountHint = MAIN_POCKET_HINT,
+                rawSource = match.groupValues[2],
             )
         }
 
-        val amountToken = anyCurrencyAmountRegex.find(cleanBody)?.groupValues?.get(1)
-        if (amountToken == null) {
-            val combinedTitleAndBody = listOfNotNull(
-                event.title?.replace(multiSpaceRegex, " ")?.trim()?.takeIf { it.isNotBlank() },
-                cleanBody.takeIf { it.isNotBlank() },
-            ).joinToString(" ").trim()
-            if (jagoPromoNoisePatterns.any { it.containsMatchIn(combinedTitleAndBody) }) {
-                return ParseResult.NotTransaction(NotTransactionReason.PROMOTION)
+        // Indonesian Bank Jago transaction templates
+        idIncomingTransferRegex.find(cleanBody)?.let { match ->
+            val counterparty = match.groupValues[1].trim()
+            return parseTransferMatch(
+                rawAmount = match.groupValues[2],
+                counterparty = counterparty,
+                direction = Direction.INFLOW,
+                description = "Transfer from $counterparty",
+            )
+        }
+
+        idReceivedFromRegex.find(cleanBody)?.let { match ->
+            val sender = match.groupValues[2].trim()
+            return parseTransferMatch(
+                rawAmount = match.groupValues[1],
+                counterparty = sender,
+                direction = Direction.INFLOW,
+                description = "Received from $sender",
+            )
+        }
+
+        idOutgoingTransferRegex.find(cleanBody)?.let { match ->
+            val counterparty = match.groupValues[2].trim()
+            return parseTransferMatch(
+                rawAmount = match.groupValues[1],
+                counterparty = counterparty,
+                direction = Direction.OUTFLOW,
+                description = "Transfer to $counterparty",
+            )
+        }
+
+        idOutgoingPaymentRegex.find(cleanBody)?.let { match ->
+            val merchant = match.groupValues[2].trim()
+            return parseTransferMatch(
+                rawAmount = match.groupValues[1],
+                counterparty = merchant,
+                direction = Direction.OUTFLOW,
+                type = TransactionType.PURCHASE,
+                description = "Paid to $merchant",
+            )
+        }
+
+        idTopUpRegex.find(cleanBody)?.let { match ->
+            val target = match.groupValues[2].trim()
+            return parseTransferMatch(
+                rawAmount = match.groupValues[1],
+                counterparty = target,
+                direction = Direction.OUTFLOW,
+                type = TransactionType.TRANSFER,
+                description = "Top up to $target",
+            )
+        }
+
+        idPaidWithPocketRegex.find(cleanBody)?.let { match ->
+            val rawPocket = match.groupValues[2]
+                .replace(trailingTransactionSuffixRegex, "")
+                .trim()
+            val pocket = normalizePocketName(rawPocket)
+            return if (isMainPocket(pocket)) {
+                parseTransferMatch(
+                    rawAmount = match.groupValues[1],
+                    counterparty = MAIN_POCKET_HINT,
+                    direction = Direction.OUTFLOW,
+                    type = TransactionType.PURCHASE,
+                    description = "Paid with $MAIN_POCKET_HINT",
+                    accountHint = MAIN_POCKET_HINT,
+                )
+            } else {
+                ParseResult.NotTransaction(NotTransactionReason.OTHER)
             }
         }
+
+        idPocketMoveRegex.find(cleanBody)?.let { match ->
+            return resolvePocketToPocketMove(
+                rawAmount = match.groupValues[1],
+                rawSource = match.groupValues[2],
+                rawDest = match.groupValues[3],
+            )
+        }
+
+        idOutOfPocketRegex.find(cleanBody)?.let { match ->
+            return resolveOutOfPocketMove(
+                rawAmount = match.groupValues[1],
+                rawSource = match.groupValues[2],
+            )
+        }
+
+        SensitiveContentGuard.inspectPromoNotice(event)?.let { return it }
+
+        val combinedTitleAndBody = listOfNotNull(
+            event.title?.replace(multiSpaceRegex, " ")?.trim()?.takeIf { it.isNotBlank() },
+            cleanBody.takeIf { it.isNotBlank() },
+        ).joinToString(" ").trim()
+        if (jagoPromoNoisePatterns.any { it.containsMatchIn(combinedTitleAndBody) }) {
+            return ParseResult.NotTransaction(NotTransactionReason.PROMOTION)
+        }
+
+        val amountToken = anyCurrencyAmountRegex.find(cleanBody)?.groupValues?.get(1)
         val parsedFallbackAmount = amountToken?.let {
             LocaleNumberParser.parse(it, "IDR", ProviderNumberLocale.INDONESIAN)
         }
@@ -178,6 +262,25 @@ class JagoTransactionParser : TransactionParser {
             null
         }
         return ParseResult.NeedsReview(ReviewReason.UNKNOWN_FORMAT, partial)
+    }
+
+    private fun resolveOutOfPocketMove(
+        rawAmount: String,
+        rawSource: String,
+    ): ParseResult {
+        val sourcePocket = normalizePocketName(rawSource)
+        val (direction, counterparty, description) = if (isMainPocket(sourcePocket)) {
+            Triple(Direction.OUTFLOW, "Jago Pocket", "Moved out of $MAIN_POCKET_HINT")
+        } else {
+            Triple(Direction.INFLOW, sourcePocket, "Moved from $sourcePocket to $MAIN_POCKET_HINT")
+        }
+        return parseTransferMatch(
+            rawAmount = rawAmount,
+            counterparty = counterparty,
+            direction = direction,
+            description = description,
+            accountHint = MAIN_POCKET_HINT,
+        )
     }
 
     private fun resolvePocketToPocketMove(
@@ -215,13 +318,27 @@ class JagoTransactionParser : TransactionParser {
         if (normalized.startsWith("your ", ignoreCase = true)) {
             normalized = normalized.substring(5).trim()
         }
+        if (normalized.endsWith(" kamu", ignoreCase = true)) {
+            normalized = normalized.dropLast(5).trim()
+        } else if (normalized.endsWith(" Anda", ignoreCase = true)) {
+            normalized = normalized.dropLast(5).trim()
+        }
         if (isMainPocket(normalized)) {
-            return if (normalized.equals(MAIN_POCKET_HINT, ignoreCase = true)) MAIN_POCKET_HINT else normalized
+            return MAIN_POCKET_HINT
         }
         if (normalized.endsWith(" Pocket", ignoreCase = true)) {
             normalized = normalized.dropLast(7).trim()
         }
-        return if (normalized.equals(MAIN_POCKET_HINT, ignoreCase = true)) MAIN_POCKET_HINT else normalized
+        if (isMainPocket(normalized)) {
+            return MAIN_POCKET_HINT
+        }
+        if (normalized.startsWith("Kantong ", ignoreCase = true)) {
+            val withoutPrefix = normalized.substring(8).trim()
+            if (withoutPrefix.isNotEmpty()) {
+                normalized = withoutPrefix
+            }
+        }
+        return if (isMainPocket(normalized)) MAIN_POCKET_HINT else normalized
     }
 
     private fun isMainPocket(normalizedName: String): Boolean {
@@ -288,11 +405,11 @@ class JagoTransactionParser : TransactionParser {
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
         )
         private val addMoneyBannerRegex = Regex(
-            """\s*Click\s+here\s+to\s+see\s+how\s+to\s+add\s+money\s+to\s+Jago\.?""",
+            """\s*(?:Click\s+here\s+to\s+see\s+how\s+to\s+add\s+money\s+to\s+Jago\.?|Klik\s+di\s+sini\s+untuk\s+melihat\s+cara\s+tambah\s+uang\s+ke\s+Jago\.?)""",
             RegexOption.IGNORE_CASE,
         )
         private val multiSpaceRegex = Regex("""\s+""")
-        private val trailingTransactionSuffixRegex = Regex("""\s+Transaction$""", RegexOption.IGNORE_CASE)
+        private val trailingTransactionSuffixRegex = Regex("""\s+(?:Transaction|Transaksi)$""", RegexOption.IGNORE_CASE)
         private val incomingTransferRegex = Regex(
             """^(.+?)\s+has\s+sent\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+to\s+you\.?$""",
             RegexOption.IGNORE_CASE,
@@ -329,6 +446,38 @@ class JagoTransactionParser : TransactionParser {
             """^You(?:'ve|’ve|\s+have)\s+moved\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+out\s+of\s+(?:your\s+)?(.+?)\.?$""",
             RegexOption.IGNORE_CASE,
         )
+        private val idIncomingTransferRegex = Regex(
+            """^(.+?)\s+telah\s+mengirim(?:kan)?\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+ke(?:pada)?\s+(?:kamu|Anda)\.?$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val idReceivedFromRegex = Regex(
+            """^(?:Kamu|Anda)\s+(?:telah\s+)?menerima\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+dari\s+(.+?)\.?$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val idOutgoingTransferRegex = Regex(
+            """^(?:Kamu|Anda)\s+(?:telah\s+)?(?:men)?transfer\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+ke\s+(.+?)\.?$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val idOutgoingPaymentRegex = Regex(
+            """^(?:Kamu|Anda)\s+(?:telah\s+)?(?:mem)?bayar\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+ke\s+(.+?)\.?$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val idTopUpRegex = Regex(
+            """^(?:Kamu|Anda)\s+(?:telah\s+)?top[\s-]*up\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+ke\s+(.+?)\.?$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val idPaidWithPocketRegex = Regex(
+            """^(?:Kamu|Anda)\s+(?:telah\s+)?(?:mem)?bayar\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+(?:dengan|menggunakan|pakai)\s+(.+?)(?:\s+Transaksi|\s+Transaction)?\.?$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val idPocketMoveRegex = Regex(
+            """^(?:(?:Kamu|Anda)\s+(?:telah\s+)?memindahkan\s+)?((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+(?:telah\s+dipindahkan\s+)?dari\s+(.+?)\s+ke\s+(.+?)\.?$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val idOutOfPocketRegex = Regex(
+            """^(?:Kamu|Anda)\s+(?:telah\s+)?memindahkan\s+((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)\s+keluar\s+dari\s+(.+?)\.?$""",
+            RegexOption.IGNORE_CASE,
+        )
         private val anyCurrencyAmountRegex = Regex(
             """((?:Rp\.?|IDR)\s*[0-9]+(?:[.,][0-9]+)*)""",
             RegexOption.IGNORE_CASE,
@@ -337,6 +486,23 @@ class JagoTransactionParser : TransactionParser {
             Regex("""auto[\s-]*budgeting""", RegexOption.IGNORE_CASE),
             Regex("""\bcoba\s+fitur\b""", RegexOption.IGNORE_CASE),
             Regex("""\batur\s+budget\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bcashback\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bbuy\s+gold\b""", RegexOption.IGNORE_CASE),
+            Regex("""\btap\s+here\b""", RegexOption.IGNORE_CASE),
+            Regex("""\btap\s+to\s+check\s+out\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bspecial\s+interest\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bno\s+quota\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bterm\s+deposit\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bdeposit\s+pocket\b""", RegexOption.IGNORE_CASE),
+            Regex("""\binterest\s+rates?\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bp\.a\.""", RegexOption.IGNORE_CASE),
+            Regex("""\btop\s+spender\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bwin\s+up\s+to\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bforex\s+investing\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bbeware\s+of\s+scams?\b""", RegexOption.IGNORE_CASE),
+            Regex("""\binvestment\s+opportunities\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bdana\s+darurat\b""", RegexOption.IGNORE_CASE),
+            Regex("""\bcek\s+penjelasan\b""", RegexOption.IGNORE_CASE),
         )
     }
 }
