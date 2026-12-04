@@ -690,4 +690,17 @@
     </plurals>
     <string name="dashboard_capture_permission_off">Notification access is off · Tap to enable</string>
     <string name="dashboard_capture_disconnected">Notification capture paused · Tap to check</string>
+
+    <!-- Phase 3: Statement History Import (CSV) & Reconciliation -->
+    <string name="settings_import_statement_csv">Import statement (CSV)</string>
+    <string name="settings_import_pick_account_title">Import statement history</string>
+    <string name="settings_import_pick_account_desc">Choose the account to import transactions into. Duplicates with existing notifications are skipped automatically.</string>
+    <string name="settings_import_choose_csv">Choose CSV file</string>
+    <string name="settings_import_preview_title">Import preview</string>
+    <string name="settings_import_preview_header">%1$s → %2$s</string>
+    <string name="settings_import_preview_counts">New transactions: %1$d\nDuplicates skipped: %2$d\nPending reviews matched: %3$d\nNon-transaction lines skipped: %4$d</string>
+    <string name="settings_import_confirm_action">Import %1$d</string>
+    <string name="msg_statement_import_no_accounts">Create an active account first before importing a statement.</string>
+    <string name="msg_statement_import_failed">Could not import statement: %1$s</string>
+    <string name="msg_statement_imported_summary">Imported %1$d transactions (%2$d duplicates skipped, %3$d pending reviews matched).</string>
 </resources>

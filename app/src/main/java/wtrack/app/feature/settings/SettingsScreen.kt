@@ -99,6 +99,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val statementImportState by viewModel.statementImportState.collectAsStateWithLifecycle()
     val ext = WtrackTheme.colors
 
     var showBackupSheet by remember { mutableStateOf(false) }
@@ -157,6 +158,15 @@ fun SettingsScreen(
     ) { uri ->
         if (uri != null) {
             viewModel.exportCsv { context.contentResolver.openOutputStream(uri) }
+        }
+    }
+
+    val importCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val fileName = uri.lastPathSegment?.substringAfterLast('/')
+            viewModel.previewStatementCsv(fileName) { context.contentResolver.openInputStream(uri) }
         }
     }
 
@@ -477,6 +487,14 @@ fun SettingsScreen(
                 }
 
                 HorizontalDivider(color = ext.divider)
+
+                TextButton(
+                    onClick = {
+                        showBackupSheet = false
+                        viewModel.openStatementImportAccountPicker()
+                    },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) { Text(stringResource(R.string.settings_import_statement_csv)) }
 
                 TextButton(
                     onClick = {
@@ -894,6 +912,88 @@ fun SettingsScreen(
                 }) { Text(stringResource(R.string.action_restore)) }
             },
             dismissButton = { TextButton(onClick = { pendingRestoreUri = null }) { Text(stringResource(R.string.action_cancel)) } },
+        )
+    }
+
+    if (statementImportState.showAccountPicker) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissStatementImport,
+            title = { Text(stringResource(R.string.settings_import_pick_account_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_import_pick_account_desc),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        statementImportState.activeAccounts.forEach { (id, name) ->
+                            FilterChip(
+                                selected = statementImportState.selectedAccountId == id,
+                                onClick = { viewModel.selectStatementImportAccount(id) },
+                                label = { Text(name) },
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = statementImportState.selectedAccountId != null,
+                    onClick = {
+                        importCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "*/*"))
+                    },
+                ) { Text(stringResource(R.string.settings_import_choose_csv)) }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissStatementImport) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    if (statementImportState.preview != null) {
+        val preview = statementImportState.preview!!
+        AlertDialog(
+            onDismissRequest = viewModel::dismissStatementImport,
+            title = { Text(stringResource(R.string.settings_import_preview_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = stringResource(
+                            R.string.settings_import_preview_header,
+                            preview.providerLabel,
+                            preview.accountName,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.settings_import_preview_counts,
+                            preview.newCount,
+                            preview.duplicateCount,
+                            preview.reconciledReviewCount,
+                            preview.skippedRowCount,
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !state.isBusy && preview.newCount > 0,
+                    onClick = viewModel::commitStatementImport,
+                ) { Text(stringResource(R.string.settings_import_confirm_action, preview.newCount)) }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissStatementImport) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
         )
     }
 

@@ -31,12 +31,22 @@ import wtrack.app.domain.repository.ProviderCatalogEntry
 import wtrack.app.domain.repository.ReparseProposal
 import wtrack.app.domain.repository.RuleRepository
 import wtrack.app.domain.repository.SettingsRepository
+import wtrack.app.domain.repository.StatementImportPreviewSummary
 import wtrack.app.domain.time.Clock
 import wtrack.app.domain.usecase.GateG1Evaluator
 import wtrack.app.domain.usecase.GateG1Report
 import wtrack.app.domain.usecase.ProviderMeasurementInput
 import wtrack.app.feature.common.UiText
 import wtrack.integration.Direction
+
+data class StatementImportUiState(
+    val activeAccounts: List<Pair<Long, String>> = emptyList(),
+    val selectedAccountId: Long? = null,
+    val preview: StatementImportPreviewSummary? = null,
+    val pendingCsvContent: String? = null,
+    val pendingFileName: String? = null,
+    val showAccountPicker: Boolean = false,
+)
 
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
@@ -84,6 +94,8 @@ class SettingsViewModel @Inject constructor(
     private val isBusyFlow = MutableStateFlow(false)
     private val actionMessage = MutableStateFlow<UiText?>(null)
     private val postRestorePrompt = MutableStateFlow(false)
+    private val _statementImportState = MutableStateFlow(StatementImportUiState())
+    val statementImportState: StateFlow<StatementImportUiState> = _statementImportState
 
     init {
         refreshSampleCount()
@@ -499,6 +511,96 @@ class SettingsViewModel @Inject constructor(
             }
             isBusyFlow.value = false
         }
+    }
+
+    fun openStatementImportAccountPicker() {
+        viewModelScope.launch {
+            runCatching {
+                withContext(dispatcherProvider.io) { backupPort.listActiveAccountsForImport() }
+            }.onSuccess { accounts ->
+                if (accounts.isEmpty()) {
+                    actionMessage.value = UiText.Resource(R.string.msg_statement_import_no_accounts)
+                } else {
+                    _statementImportState.value = StatementImportUiState(
+                        activeAccounts = accounts,
+                        selectedAccountId = accounts.first().first,
+                        showAccountPicker = true,
+                    )
+                }
+            }.onFailure { err ->
+                actionMessage.value = UiText.fromError(err, R.string.msg_statement_import_failed)
+            }
+        }
+    }
+
+    fun selectStatementImportAccount(accountId: Long) {
+        _statementImportState.value = _statementImportState.value.copy(selectedAccountId = accountId)
+    }
+
+    fun previewStatementCsv(
+        fileName: String?,
+        streamOpener: () -> InputStream?,
+    ) {
+        val accountId = _statementImportState.value.selectedAccountId ?: return
+        viewModelScope.launch {
+            isBusyFlow.value = true
+            runCatching {
+                withContext(dispatcherProvider.io) {
+                    val stream = streamOpener() ?: throw StreamOpenFailedException()
+                    val content = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    val preview = backupPort.previewStatementCsvImport(accountId, fileName, content)
+                    content to preview
+                }
+            }.onSuccess { (content, preview) ->
+                _statementImportState.value = _statementImportState.value.copy(
+                    showAccountPicker = false,
+                    preview = preview,
+                    pendingCsvContent = content,
+                    pendingFileName = fileName,
+                )
+            }.onFailure { err ->
+                _statementImportState.value = StatementImportUiState()
+                actionMessage.value = if (err is StreamOpenFailedException) {
+                    UiText.Resource(R.string.msg_backup_file_open_failed)
+                } else {
+                    UiText.fromError(err, R.string.msg_statement_import_failed)
+                }
+            }
+            isBusyFlow.value = false
+        }
+    }
+
+    fun commitStatementImport() {
+        val current = _statementImportState.value
+        val preview = current.preview ?: return
+        val content = current.pendingCsvContent ?: return
+        viewModelScope.launch {
+            isBusyFlow.value = true
+            runCatching {
+                withContext(dispatcherProvider.io) {
+                    backupPort.commitStatementCsvImport(
+                        accountId = preview.accountId,
+                        fileName = current.pendingFileName,
+                        csvContent = content,
+                    )
+                }
+            }.onSuccess { outcome ->
+                _statementImportState.value = StatementImportUiState()
+                actionMessage.value = UiText.Resource(
+                    R.string.msg_statement_imported_summary,
+                    outcome.importedCount,
+                    outcome.duplicateCount,
+                    outcome.reconciledReviewCount,
+                )
+            }.onFailure { err ->
+                actionMessage.value = UiText.fromError(err, R.string.msg_statement_import_failed)
+            }
+            isBusyFlow.value = false
+        }
+    }
+
+    fun dismissStatementImport() {
+        _statementImportState.value = StatementImportUiState()
     }
 
     fun wipeAllData() {
