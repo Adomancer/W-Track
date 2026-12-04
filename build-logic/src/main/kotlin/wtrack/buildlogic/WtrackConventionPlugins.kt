@@ -81,8 +81,8 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                     targetSdk = 36
                     val versionCodeProp = providers.gradleProperty("wtrack.versionCode").orNull?.toIntOrNull()
                     val versionNameProp = providers.gradleProperty("wtrack.versionName").orNull?.takeIf { it.isNotBlank() }
-                    versionCode = versionCodeProp ?: 1010099
-                    versionName = versionNameProp ?: "1.1.0"
+                    versionCode = versionCodeProp ?: 1020099
+                    versionName = versionNameProp ?: "1.2.0"
                     buildConfigField("String", "REPO_URL", "\"https://github.com/Adomancer/W-Track\"")
                     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
                     vectorDrawables.useSupportLibrary = true
